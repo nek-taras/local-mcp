@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$(id -u)" = "$(cat /etc/local-mcp/operator)" ] || exit 1
+exec /opt/local-mcp/env/bin/python -I /opt/local-mcp/env/bin/local-mcp-ui

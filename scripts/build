@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 ]] || { echo 'Build as a regular user.' >&2; exit 1; }
+UV_PROJECT_ENVIRONMENT=build/env uv sync --locked --python /usr/bin/python3 --reinstall-package local-mcp --no-editable --no-dev --link-mode copy
+build/env/bin/python -I -c 'import local_mcp.ui, local_mcp.daemon, local_mcp.stdio'

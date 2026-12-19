@@ -1,0 +1,27 @@
+[Unit]
+Description=Local MCP credential service
+Requires=local-mcp-agent.socket local-mcp-admin.socket
+After=local-mcp-agent.socket local-mcp-admin.socket
+
+[Service]
+User=local-mcp
+Group=local-mcp
+Sockets=local-mcp-admin.socket local-mcp-agent.socket
+ExecStart=/opt/local-mcp/env/bin/python -I /opt/local-mcp/env/bin/local-mcpd
+Restart=on-failure
+RestartSec=3
+StateDirectory=local-mcp
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

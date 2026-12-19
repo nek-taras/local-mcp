@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Local MCP
+Comment=Unlock the local tool server and manage agent access
+Exec=/usr/local/bin/local-mcp-ui
+Terminal=false
+Categories=Utility;

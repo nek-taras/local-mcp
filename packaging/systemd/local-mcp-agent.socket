@@ -1,0 +1,15 @@
+[Unit]
+Description=Local MCP agent socket
+
+[Socket]
+ListenStream=/run/local-mcp/agent.sock
+SocketUser=root
+SocketGroup=local-mcp-agent
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=agent
+Service=local-mcp.service
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

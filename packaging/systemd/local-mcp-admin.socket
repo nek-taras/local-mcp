@@ -1,0 +1,15 @@
+[Unit]
+Description=Local MCP admin socket
+
+[Socket]
+ListenStream=/run/local-mcp/admin.sock
+SocketUser=root
+SocketGroup=local-mcp-admin
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=admin
+Service=local-mcp.service
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

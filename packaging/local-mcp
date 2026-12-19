@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/local-mcp/env/bin/python -I /opt/local-mcp/env/bin/local-mcp "$@"
