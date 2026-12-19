@@ -1,0 +1,62 @@
+import json
+from dataclasses import dataclass
+
+import httpx
+
+from .vault import Error
+
+
+def tool(*, requires=(), origin=None):
+    def decorate(fn):
+        if hasattr(fn, "__tool__"):
+            raise ValueError()
+        fn.__tool__ = requires, origin
+        return fn
+
+    return decorate
+
+
+@dataclass(frozen=True)
+class HTTP:
+    origin: str | None
+
+    async def get_json(self, path: str, *, bearer: str):
+        if (
+            not self.origin
+            or not path.startswith("/")
+            or path.startswith("//")
+            or "\\" in path
+        ):
+            raise Error("invalid_destination")
+        url = httpx.URL(self.origin + path)
+        if url.copy_with(path="/", query=None, fragment=None) != httpx.URL(
+            self.origin + "/"
+        ):
+            raise Error("invalid_destination")
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            async with client.stream(
+                "GET",
+                url,
+                headers={
+                    "Authorization": "Bearer " + bearer,
+                    "Accept-Encoding": "identity",
+                },
+            ) as r:
+                r.raise_for_status()
+                if r.headers.get("content-encoding", "identity") != "identity":
+                    raise Error("invalid_response")
+                data = bytearray()
+                async for part in r.aiter_bytes():
+                    if len(data) + len(part) > 1048576:
+                        raise Error("too_large")
+                    data.extend(part)
+                return json.loads(data)
+
+
+@dataclass(frozen=True, repr=False)
+class ToolContext:
+    http: HTTP
+    _values: dict[str, str]
+
+    def secret(self, name: str) -> str:
+        return self._values[name]

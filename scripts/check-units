@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ -x build/env/bin/python ]]
+stage=$(mktemp -d)
+trap 'rm -f "$stage/local-mcp.service"; rmdir "$stage"' EXIT
+sed "s|/opt/local-mcp/env/|$PWD/build/env/|g" packaging/systemd/local-mcp.service > "$stage/local-mcp.service"
+systemd-analyze verify "$stage/local-mcp.service" packaging/systemd/*.socket

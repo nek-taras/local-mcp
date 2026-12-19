@@ -1,0 +1,58 @@
+#!/bin/bash
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")/.."
+[[ $EUID == 0 && $# -ge 2 ]] || { echo 'Usage: sudo scripts/install OPERATOR AGENT [AGENT ...]' >&2; exit 1; }
+[[ -x build/env/bin/local-mcpd && $(readlink -f build/env/bin/python) == $(readlink -f /usr/bin/python3) ]]
+operator=$(id -u -- "$1")
+shift
+[[ $operator != 0 ]]
+agents=()
+for agent in "$@"; do
+    uid=$(id -u -- "$agent")
+    [[ $uid != 0 && $uid != "$operator" ]]
+    if id -nG -- "$agent" | grep -qwE 'sudo|docker|lxd|local-mcp-admin'; then
+        echo 'Use a separate, unprivileged agent account.' >&2
+        exit 1
+    fi
+    agents+=("$uid")
+done
+for group in local-mcp local-mcp-agent local-mcp-admin; do
+    getent group "$group" >/dev/null || groupadd --system "$group"
+done
+if ! id local-mcp >/dev/null 2>&1; then
+    useradd --system --gid local-mcp --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin local-mcp
+fi
+service_uid=$(id -u local-mcp)
+[[ $service_uid != 0 && $service_uid != "$operator" && $(id -gn local-mcp) == local-mcp ]]
+for uid in "${agents[@]}"; do [[ $uid != "$service_uid" ]]; done
+usermod -aG local-mcp-admin "$(id -nu "$operator")"
+for agent in "$@"; do usermod -aG local-mcp-agent -- "$agent"; done
+
+install -d /etc/local-mcp /opt/local-mcp /etc/xdg/autostart /usr/local/bin /usr/local/share/applications
+stage=$(mktemp -d /opt/local-mcp/release.XXXXXXXX)
+cp -R build/env "$stage/env"
+install -d "$stage/tools"
+for file in tools/*.py; do
+    [[ -f $file && ! -L $file ]]
+    install -m644 "$file" "$stage/tools/"
+done
+chmod -R go-w,a+rX "$stage"
+units=(local-mcp.service local-mcp-agent.socket local-mcp-admin.socket)
+if [[ -f /etc/systemd/system/local-mcp.service ]]; then
+    systemctl stop "${units[@]}"
+fi
+for part in env tools; do
+    if [[ -d /opt/local-mcp/$part ]]; then mv "/opt/local-mcp/$part" "$stage/previous-$part"; fi
+    mv "$stage/$part" /opt/local-mcp/
+done
+printf '%s\n' "$operator" > /etc/local-mcp/operator
+printf '{"operator":%s,"agents":[%s]}\n' "$operator" "$(IFS=,; echo "${agents[*]}")" > /etc/local-mcp/config.json
+install -m755 packaging/local-mcp packaging/local-mcp-ui /usr/local/bin/
+install -m644 packaging/local-mcp.desktop /usr/local/share/applications/
+install -m644 packaging/local-mcp.desktop /etc/xdg/autostart/
+install -m644 packaging/systemd/* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now "${units[@]}"
+systemctl is-active local-mcp.service
+echo "Previous code, if any, is in $stage. Sign out and back in to refresh groups."

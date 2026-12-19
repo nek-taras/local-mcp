@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+[[ $EUID == 0 ]]
+units=(local-mcp.service local-mcp-agent.socket local-mcp-admin.socket)
+systemctl disable --now "${units[@]}"
+for unit in "${units[@]}"; do rm -f "/etc/systemd/system/$unit"; done
+systemctl daemon-reload
+rm -f /usr/local/bin/local-mcp /usr/local/bin/local-mcp-ui \
+    /etc/xdg/autostart/local-mcp.desktop /usr/local/share/applications/local-mcp.desktop
+rm -rf -- /opt/local-mcp
+echo 'Vault, Linux accounts, groups and /etc/local-mcp retained.'
