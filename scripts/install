@@ -44,7 +44,7 @@ copy_tools() {
     [[ -d $folder && ! -L $folder ]]
     for file in "$folder"/*.py; do
         [[ -f $file && ! -L $file && ${file##*/} =~ ^[a-z][a-z0-9_]{0,63}\.py$ ]]
-        [[ ! -e $stage/tools/${file##*/} ]] || { echo 'Duplicate tool name.' >&2; exit 1; }
+        [[ ! -e $stage/tools/${file##*/} ]] || { echo 'Duplicate module filename.' >&2; exit 1; }
         install -g local-mcp -m640 -- "$file" "$stage/tools/"
     done
 }

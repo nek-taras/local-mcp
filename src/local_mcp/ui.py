@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QComboBox,
     QLineEdit,
     QMainWindow,
@@ -38,7 +39,7 @@ from .tray import Tray
 from .vault import Error
 
 PAGES = {
-    "Variables": ("key", "Manage the credentials your tools use.", "Add variable"),
+    "Variables": ("key", "Manage the values your tools use.", "Add variable"),
     "Clients": (
         "clients",
         "Control which tools each local agent can use.",
@@ -618,6 +619,22 @@ class Window(QMainWindow):
         if name:
             key.setText(name)
             key.setReadOnly(True)
+        mode, row = box(True, gap=4)
+        row.addWidget(text("Input mode", "field"))
+        row.addStretch()
+        group = QButtonGroup(form)
+        password = button(
+            "Password", lambda: value.setEchoMode(QLineEdit.EchoMode.Password), "mode"
+        )
+        normal = button(
+            "Normal text", lambda: value.setEchoMode(QLineEdit.EchoMode.Normal), "mode"
+        )
+        for option in (password, normal):
+            option.setCheckable(True)
+            group.addButton(option)
+            row.addWidget(option)
+        password.setChecked(True)
+        form.body.addWidget(mode)
         value = field(form.body, "Value", secret=True)
         value.setMaxLength(16384)
         if name:

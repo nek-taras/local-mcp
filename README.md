@@ -2,7 +2,7 @@
 
 A local agent can call approved Python tools without receiving their upstream API credentials. The agent launches an MCP stdio server. A separate Ubuntu service checks the peer's Linux user ID, client token and tool permissions on each request. It stores credentials in a password-encrypted vault and starts locked.
 
-The included tool counts words and requires no external account. A [credentialed example](tests/fixtures/get_title.py) uses a synthetic upstream in tests. No external integration is enabled by default.
+Local MCP includes `count_words` and six [filesystem tools](#filesystem-tools). File access requires a configured directory and individual client grants. A [credentialed example](tests/fixtures/get_title.py) uses a synthetic upstream in tests. No external integration is enabled by default.
 
 [Install on Ubuntu](#ubuntu-desktop-installation) · [Private tools](#private-tools) · [Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
 
@@ -116,7 +116,7 @@ Local MCP starts automatically at desktop login. If you need to reopen it, use t
 ### 4. Unlock the vault and connect the agent
 
 1. Open **Local MCP** from the desktop launcher or wait for its login prompt. Choose a long, unique passphrase. There is no password reset.
-2. Skip this step for `count_words`. Under **Variables**, add or replace the named credentials your tools need. Values are write-only. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
+2. Skip this step for `count_words`. Under **Variables**, add or replace the values your tools need. Input defaults to **Password**. Select **Normal text** to see what you type, for example a folder path. Saved values remain write-only in both modes. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
 3. Under **Clients**, select **Create client**, enter a label, choose the agent account and grant count_words. Save the token immediately. It is shown once. Each client should have its own token.
 4. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
 
@@ -166,6 +166,40 @@ If the desktop has no tray host, closing the development window stops the server
 
 Closing the operator session or restarting the daemon locks the vault. The password dialog appears after desktop login, with no prompt during headless boot. A screen lock alone leaves the session active.
 
+## Filesystem tools
+
+The six Linux tools in [filesystem.py](tools/filesystem.py) come with Local MCP. If you previously loaded them from a private checkout, remove the duplicate module there. Run `unset LOCAL_MCP_TOOLS_DIR` if that folder is now empty. Existing grants follow tool names.
+
+1. Choose an existing, dedicated data directory. Keep it separate from tool code, source repositories, credentials and the vault. Use a directory controlled by the development or service account. Other processes must not be able to move or modify entries during calls.
+2. Under **Variables**, set `FILESYSTEM_ROOT` to the absolute directory path. Select **Normal text** to check the path while typing. Shell variables and `~` do not expand.
+3. Under **Clients → Edit permissions**, grant only the operations each client needs. Refresh the MCP client. All granted clients share the same directory. Changing the variable redirects them all.
+
+For development, create a private directory and copy the printed path into the variable.
+
+```sh
+install -d -m 700 "$HOME/mcp-data"
+realpath "$HOME/mcp-data"
+```
+
+For the installed Ubuntu service, home directories are hidden and most system paths are read-only. After installation, create a dedicated subdirectory and set `FILESYSTEM_ROOT` to `/var/lib/local-mcp/files`. Never select the parent state directory containing the vault.
+
+```sh
+sudo install -d -o local-mcp -g local-mcp -m 700 /var/lib/local-mcp/files
+```
+
+| Tool | Example arguments | What it does |
+| --- | --- | --- |
+| `list_directory` | `{"path":"."}` | List the root or a relative folder. Directory names end with a slash. |
+| `create_directory` | `{"path":"notes"}` | Create one folder in an existing parent. |
+| `create_file` | `{"path":"notes/a.txt","content":"hello"}` | Create a file without overwriting. |
+| `read_file` | `{"path":"notes/a.txt"}` | Return text in `content`. |
+| `update_file` | `{"path":"notes/a.txt","content":"new text"}` | Replace an existing file in full. |
+| `delete_path` | `{"path":"notes/a.txt"}` | Permanently delete a file or an empty folder. |
+
+Pass relative paths without trailing slashes. The tools reject absolute paths, empty components, parent traversal, symlinks and the filesystem root. They use Linux directory descriptors and mount IDs from `/proc/self/fdinfo`. They skip special files and reject multiply linked files. Names beginning with `.mcp-` are reserved for temporary writes.
+
+Reads and new content are limited to 64 KiB of UTF-8. Updates replace the file with a private file owned by the service account. They do not preserve permissions or metadata. Update and delete can affect existing files even when their old contents exceed the read limit or are binary. Listings are limited to 5,000 visible entries and 500,000 encoded bytes. Calls use a nonblocking directory lock. Concurrent calls may fail while another operation is in progress. Check state before retrying a mutation after a timeout.
+
 ## Private tools
 
 Keep private Python files in a separate directory outside this checkout. You can use a local folder or a checkout of a private GitHub repository. For GitHub, clone once with your own Git credentials as the operator. Replace `OWNER/REPO` with your repository.
@@ -196,26 +230,33 @@ Each install replaces the full tool set. To remove all external tools, run `unse
 
 Run commands from the project root as the operator. The server discovers Python files once at startup. You do not need to edit a registry or the MCP server.
 
-### 1. Create one file in `tools/`
+### 1. Group related tools in a Python module
 
-Save this example as `tools/count_lines.py`. It works without a credential or network connection.
+Save this example as `tools/text_stats.py`. It works without a credential or network connection.
 
 ```python
 from local_mcp.tools_api import ToolContext, ToolResult, tool
 
 
-class LineCount(ToolResult):
+class Count(ToolResult):
     count: int
 
 
 @tool()
-async def count_lines(ctx: ToolContext, text: str) -> LineCount:
+async def count_lines(ctx: ToolContext, text: str) -> Count:
     """Count lines in a block of text."""
-    return LineCount(count=len(text.splitlines()))
+    return Count(count=len(text.splitlines()))
+
+
+@tool()
+async def count_characters(ctx: ToolContext, text: str) -> Count:
+    """Count characters in a block of text."""
+    return Count(count=len(text))
 ```
 
-- Match the filename and function name exactly. Use a lowercase letter first, then lowercase letters, digits or underscores, up to 64 characters total.
-- Define exactly one decorated async function per file. Put it directly in `tools/`. Keep tests outside this folder. The loader rejects symlinks and tries to register every top-level Python file, including helper files.
+- Define one or more `@tool()` async functions per file. They can share models and undecorated helpers. Each function keeps its own name, description, required variables and client grants. Moving a function between files preserves grants as long as its name stays the same.
+- Use unique module filenames and unique tool names across bundled and external folders. Each filename stem and function name must start with a lowercase letter and contain only lowercase letters, digits and underscores, up to 64 characters. The filename can differ from the tool names.
+- Put modules directly in the tools folder. The loader imports every top-level Python file and rejects symlinks, files without tools and imported decorated functions. Keep tests outside this folder.
 - Start with `ctx: ToolContext`. The server supplies it. Give each public argument a type and no default value. The docstring becomes the description the agent sees.
 - Use `ToolResult` for the return model and nested models. It enables strict validation and forbids extra fields. Return an instance of the declared model. When upgrading existing tools, replace plain `BaseModel` bases with `ToolResult`.
 - Keep all fields required, including nullable fields. Omit aliases, defaults and default factories. Use JSON scalars, lists, string-keyed dictionaries or nested models. Registration checks that validation and serialization publish the same schema. Descriptions and schemas are visible to agents.

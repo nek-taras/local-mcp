@@ -30,7 +30,7 @@ async def sample(ctx: ToolContext, text: str) -> Result:
     [
         ("@tool", "# @tool"),
         ("@tool", "@tool()\n@tool"),
-        ("sample(", "other("),
+        ("sample(", "InvalidName("),
         ("async def", "def"),
         ("text: str", "text"),
         ("text: str", "text: bytes"),
@@ -145,5 +145,41 @@ def test_external_tools(tmp_path, monkeypatch):
     assert {"count_words", "sample"} <= tools.keys()
     assert tools["sample"].description == "Count items."
     (folder / "count_words.py").write_text("raise SystemExit()")
-    with pytest.raises(RegistrationError, match="duplicate tool name"):
+    with pytest.raises(RegistrationError, match="duplicate module name"):
         registry.checkout_tools()
+
+
+def test_grouped_tools(tmp_path):
+    (tmp_path / "items.py").write_text(
+        SOURCE
+        + '''
+
+def helper():
+    return Result(items=[])
+
+@tool()
+async def empty(ctx: ToolContext) -> Result:
+    """Return no items."""
+    return helper()
+'''
+    )
+    tools = discover(tmp_path, production=False)
+    assert set(tools) == {"sample", "empty"}
+    assert tools["sample"].requires == ("PRIVATE_KEY",)
+    assert tools["empty"].requires == ()
+    assert tools["empty"].schema()["description"] == "Return no items."
+    assert tools["empty"].schema()["inputSchema"]["properties"] == {}
+    assert tools["sample"].output is tools["empty"].output
+
+
+def test_duplicate_tool_in_different_modules(tmp_path):
+    (tmp_path / "items.py").write_text(SOURCE)
+    (tmp_path / "other.py").write_text(SOURCE)
+    with pytest.raises(RegistrationError, match="duplicate tool name: sample"):
+        discover(tmp_path, production=False)
+
+
+def test_duplicate_definition_in_module(tmp_path):
+    (tmp_path / "items.py").write_text(SOURCE + SOURCE)
+    with pytest.raises(RegistrationError, match="decoration failed"):
+        discover(tmp_path, production=False)

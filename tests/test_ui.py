@@ -69,6 +69,38 @@ def test_password_and_lock(desktop):
     assert len(window.centralWidget().findChildren(QLineEdit)) == 1
 
 
+@pytest.mark.parametrize("name", [None, "MISSING_KEY", "TEST_KEY"])
+def test_variable_input_modes(desktop, name):
+    app, window = desktop
+    dashboard(window)
+    calls = []
+    window.send = lambda op, **values: calls.append((op, values))
+    path = "/tmp/my files"
+
+    def fill():
+        form = app.activeModalWidget()
+        try:
+            key, value = form.findChildren(QLineEdit)
+            if name is None:
+                key.setText("FILESYSTEM_ROOT")
+            assert value.echoMode() == QLineEdit.EchoMode.Password
+            assert not value.text()
+            value.setText(path)
+            click(form, "Normal text")
+            assert value.displayText() == path
+            click(form, "Password")
+            assert value.displayText() != path and value.text() == path
+            click(form, "Normal text")
+            click(form, "Save variable")
+        finally:
+            if form.isVisible():
+                form.reject()
+
+    QTimer.singleShot(0, fill)
+    window.variable(name)
+    assert calls == [("set", {"name": name or "FILESYSTEM_ROOT", "value": path})]
+
+
 def test_filter_and_navigation(desktop):
     app, window = desktop
     dashboard(window)
