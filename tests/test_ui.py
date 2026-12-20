@@ -37,6 +37,10 @@ def dashboard(window):
             "clients": {},
             "agents": [1000],
             "variables": ["TEST_KEY"],
+            "descriptions": {
+                "one": "Fetch <articles>.\nUse the API.",
+                "two": "Read files.",
+            },
             "tools": {"one": ["MISSING_KEY"], "two": []},
         },
     )
@@ -78,6 +82,15 @@ def test_filter_and_navigation(desktop):
     assert "MISSING_KEY" in visible and "TEST_KEY" not in visible
     click(window.centralWidget(), "Tools")
     assert [record[2] for record in window.records()] == ["Missing", "Ready"]
+    window.centralWidget().findChild(QLineEdit).setText("ARTICLES")
+    app.processEvents()
+    labels = [
+        label.text()
+        for label in window.centralWidget().findChildren(QLabel)
+        if label.isVisible()
+    ]
+    assert "Fetch <articles>.\nUse the API.\nMissing MISSING_KEY" in labels
+    assert "two" not in labels
     click(window.centralWidget(), "Clients")
     assert window.page == "Clients"
 
@@ -92,6 +105,11 @@ def test_create_client(desktop):
         form = app.activeModalWidget()
         form.findChild(QLineEdit).setText("example")
         picker = form.findChild(ToolPicker)
+        picker.search.setText("one ARTICLES")
+        assert picker.model.visible == ["one"]
+        assert "&lt;articles&gt;" in picker.model.index(0).data(
+            Qt.ItemDataRole.ToolTipRole
+        )
         click_tool(picker, 0)
         click(form, "Create client")
 

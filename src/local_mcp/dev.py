@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .daemon import handle
 from .ipc import dev_root
-from .registry import discover
+from .registry import checkout_tools
 from .service import Service
 from .vault import Error, Vault
 
@@ -30,7 +30,7 @@ async def instance():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Error("Development server already running.") from None
-        service = Service(vault, discover(folder, production=False), {user})
+        service = Service(vault, checkout_tools(), {user})
         counts = Counter()
         async with AsyncExitStack() as stack:
             for role in ("admin", "agent"):

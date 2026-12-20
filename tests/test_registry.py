@@ -129,3 +129,21 @@ def test_installed_path(tmp_path, uid, mode, monkeypatch):
     )
     with pytest.raises(registry.Error, match="unsafe_path"):
         registry.trusted(tmp_path)
+
+
+def test_external_tools(tmp_path, monkeypatch):
+    folder = tmp_path / "private tools"
+    monkeypatch.setenv("LOCAL_MCP_TOOLS_DIR", str(folder))
+    with pytest.raises(registry.Error, match="directory"):
+        registry.checkout_tools()
+    folder.mkdir()
+    with pytest.raises(registry.Error, match="No Python"):
+        registry.checkout_tools()
+    (folder / "sample.py").write_text(SOURCE)
+    (folder / "README.md").write_text("Ignored")
+    tools = registry.checkout_tools()
+    assert {"count_words", "sample"} <= tools.keys()
+    assert tools["sample"].description == "Count items."
+    (folder / "count_words.py").write_text("raise SystemExit()")
+    with pytest.raises(RegistrationError, match="duplicate tool name"):
+        registry.checkout_tools()

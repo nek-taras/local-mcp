@@ -4,7 +4,7 @@ A local agent can call approved Python tools without receiving their upstream AP
 
 The included tool counts words and requires no external account. A [credentialed example](tests/fixtures/get_title.py) uses a synthetic upstream in tests. No external integration is enabled by default.
 
-[Install on Ubuntu](#ubuntu-desktop-installation) · [Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
+[Install on Ubuntu](#ubuntu-desktop-installation) · [Private tools](#private-tools) · [Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
 
 ## Run locally without installing a service
 
@@ -29,7 +29,7 @@ Run `make` or `make help` for the complete command list. Development targets use
 | Command | Purpose |
 | --- | --- |
 | `make sync` | Install dependencies from uv.lock |
-| `make tools` | Import and validate tools from the trusted checkout |
+| `make tools` | Import and validate bundled and configured private tools |
 | `make check` | Run lint, formatting checks, tool validation and all tests |
 | `make test-ui` / `make test-mcp` | Run a focused test suite |
 | `make test PYTEST_ADDOPTS="-k delete_client"` | Filter tests by name |
@@ -140,7 +140,7 @@ id -un
 
 Check that the output is `agentuser`. Install or launch your AI client in this account using its own home directory and the configuration above. Local MCP does not install the AI client. With the vault unlocked, ask the client to call `count_words` with `{"text":"hello world"}`. Expect `{"count":2}`. Run `exit` to return to the operator shell when finished.
 
-In **Clients**, use **Edit permissions** to change grants. Search by tool name, or enter several words to match all of them. Bulk selection and clearing apply only to the filtered list. **Selected only** lets you review grants before saving. Clear the search to review all selected tools. Newly added tools require an explicit grant.
+In **Clients**, use **Edit permissions** to change grants. Hover over a tool to read its docstring. Search by name or description, or enter several words to match all of them. Bulk selection and clearing apply only to the filtered list. **Selected only** lets you review grants before saving. Clear the search to review all selected tools. Newly added tools require an explicit grant.
 
 To remove an active or revoked client, open **Clients → ⋯ → Delete client** and confirm. This removes its record and permissions from the vault and invalidates its token. **Revoke token** keeps the client listed. Neither action can undo a request already sent upstream.
 
@@ -165,6 +165,32 @@ The green badge means unlocked, amber means locked or awaiting setup, and red me
 If the desktop has no tray host, closing the development window stops the server. The installed operator window can still be hidden and reopened with the application launcher or `make ui`. If tray support disappears while Local MCP is hidden, the window reopens automatically.
 
 Closing the operator session or restarting the daemon locks the vault. The password dialog appears after desktop login, with no prompt during headless boot. A screen lock alone leaves the session active.
+
+## Private tools
+
+Keep private Python files in a separate directory outside this checkout. You can use a local folder or a checkout of a private GitHub repository. For GitHub, clone once with your own Git credentials as the operator. Replace `OWNER/REPO` with your repository.
+
+```sh
+(umask 077 && git clone git@github.com:OWNER/REPO.git "$HOME/private-mcp")
+```
+
+**Review every tool before loading it.** Validation executes Python code. Installed tools run inside the credential service. Keep credentials in the vault and out of source files and docstrings. Authorized MCP clients receive tool descriptions.
+
+Point `LOCAL_MCP_TOOLS_DIR` at the folder containing the Python files. For example, if the private repository has a `tools/` subdirectory, run these commands in the Local MCP checkout.
+
+```sh
+export LOCAL_MCP_TOOLS_DIR="$HOME/private-mcp/tools"
+make tools
+make dev
+```
+
+For a flat folder, set the variable to that folder directly. The loader combines the bundled tools with the top-level `.py` files in one external folder. Both locations use the [same tool format](#add-a-tool). Missing or empty external folders, symlinks and duplicate names fail validation. No dependencies are installed from the external folder.
+
+Open **Tools** to search and read the docstrings, then grant access under **Clients**. For development, restart after editing files. For Git updates, fetch and review the changes in the private checkout before applying them. Local MCP never fetches updates on startup.
+
+For Ubuntu, keep the variable exported when running [the installer](#ubuntu-desktop-installation) and every subsequent update. The installer validates the combined list as the operator and copies only tool modules into the installed tools directory, readable by root and the service group. The daemon needs no Git credentials or access to your home directory. Restrict access to your original checkout separately.
+
+Each install replaces the full tool set. To remove all external tools, run `unset LOCAL_MCP_TOOLS_DIR` and reinstall or restart development mode. Remove obsolete client grants before reusing tool names.
 
 ## Add a tool
 
@@ -270,4 +296,4 @@ The dashboard fetches metadata in chunks after a successful unlock or edit. If r
 
 The vault uses PyNaCl Argon2id and authenticated encryption. The service retains decrypted data in memory while unlocked. Use encrypted swap. Python cannot guarantee complete memory erasure. The design trusts the operator desktop, root, installed tools and dependencies. It cannot contain malicious Python tools or reverse an upstream action already sent.
 
-Before using real credentials, verify boot, login, desktop prompts, separate-account isolation, backups and uninstall on a disposable Ubuntu VM. The local development checklist is in dev-tasks/10-acceptance.md when that directory is available.
+Before using real credentials, verify boot, login, desktop prompts, separate-account isolation, backups and uninstall on a disposable Ubuntu VM. 
