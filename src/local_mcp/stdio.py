@@ -16,11 +16,11 @@ async def serve(token, dev=False):
     server = Server("local-mcp")
 
     @server.list_tools()
-    async def listing():
+    async def listing(req: types.ListToolsRequest):
         try:
-            return [
-                types.Tool(**item) for item in await request(token, "list", dev=dev)
-            ]
+            cursor = req.params.cursor if req and req.params else None
+            page = await request(token, "list", dev=dev, cursor=cursor)
+            return types.ListToolsResult(**page)
         except (OSError, EOFError, TimeoutError):
             raise Error("service_unavailable") from None
 

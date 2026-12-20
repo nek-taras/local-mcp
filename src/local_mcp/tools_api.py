@@ -2,8 +2,17 @@ import json
 from dataclasses import dataclass
 
 import httpx
+from pydantic import BaseModel, ConfigDict
 
 from .vault import Error
+
+
+class ToolResult(BaseModel):
+    """Use for the return type and any nested result models."""
+
+    model_config = ConfigDict(
+        strict=True, extra="forbid", revalidate_instances="always"
+    )
 
 
 def tool(*, requires=(), origin=None):

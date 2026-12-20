@@ -10,6 +10,7 @@ STATES = {
     "setup": ("Setup required", "#ffb020"),
     "locked": ("Vault locked", "#ffb020"),
     "unlocked": ("Running · Vault unlocked", "#23ce89"),
+    "denied": ("Access denied", "#f34559"),
     "disconnected": ("Service disconnected", "#f34559"),
     "recovery": ("Vault missing", "#f34559"),
 }

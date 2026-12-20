@@ -5,7 +5,7 @@ SERVICE := local-mcp.service
 UNITS := $(SERVICE) local-mcp-admin.socket local-mcp-agent.socket
 
 .PHONY: help sync dev dev-stdio tools lock test test-ui test-mcp lint format format-check check
-.PHONY: build check-units install uninstall ui stdio start stop restart status logs follow clean
+.PHONY: test-installed build check-units install uninstall ui stdio start stop restart status logs follow clean
 
 help: ## Show available commands
 	@awk '/^##@ / {print "\n" substr($$0, 5)} /^[a-z-]+:.*## / {split($$0, a, "## "); sub(/:.*/, "", a[1]); printf "  make %-15s %s\n", a[1], a[2]}' Makefile
@@ -21,7 +21,7 @@ dev-stdio: ## Connect to the development server using LOCAL_MCP_TOKEN
 	@exec $(RUN) local-mcp stdio --dev
 
 tools: ## Validate and list tools from the trusted checkout
-	@$(RUN) python -c 'from pathlib import Path; from local_mcp.registry import discover; print(*discover(Path("tools"), production=False), sep="\n")'
+	@$(RUN) python -m local_mcp.registry
 
 lock: ## Refresh uv.lock after dependency changes
 	uv lock --python "$(PYTHON)"
@@ -56,17 +56,33 @@ check-units: build ## Build and verify staged systemd units
 
 ifneq ($(filter install,$(MAKECMDGOALS)),)
 ifeq ($(and $(strip $(OPERATOR)),$(strip $(AGENTS))),)
-$(error Usage: make install OPERATOR=desktopuser AGENTS="agent1 agent2")
-endif
+$(error Usage: make install OPERATOR="$$(id -un)" AGENTS=agentuser. See README.md for Ubuntu account setup)
 endif
 
-install: check-units ## Install or update with OPERATOR=desktopuser AGENTS="agent1 agent2"
+build: check-accounts
+.PHONY: check-accounts
+check-accounts:
+	@set -f; \
+	for account in "$$OPERATOR" $$AGENTS; do \
+		if ! id -u -- "$$account" >/dev/null 2>&1; then \
+			printf 'Unknown Linux account "%s". Use OPERATOR="%s" for this desktop user. See README.md, Ubuntu Desktop installation, step 2 for agent setup.\n' "$$account" "$$(id -un)" >&2; \
+			exit 1; \
+		fi; \
+	done
+endif
+
+install: check-units ## Install or update with OPERATOR="$(id -un)" AGENTS=agentuser
 	@set -f; sudo scripts/install "$$OPERATOR" $$AGENTS
 
 uninstall: ## Remove installed files and units, preserving vault and accounts
 	sudo scripts/uninstall
 
 ##@ Installed service
+AGENT ?= agentuser
+export AGENT
+test-installed: ## Check installed MCP as AGENT=agentuser with a temporary token
+	@sudo -H -u "$$AGENT" -- /opt/local-mcp/env/bin/python -I - < scripts/test_installed.py
+
 ui: ## Open the installed operator window
 	/usr/local/bin/local-mcp-ui
 
@@ -93,5 +109,5 @@ follow: ## Stream daemon logs
 
 ##@ Housekeeping
 clean: ## Remove build and test caches, keeping .venv and vaults
-	rm -rf -- build/env .pytest_cache .ruff_cache
+	rm -rf -- build/env build/local-mcp.svg .pytest_cache .ruff_cache
 	find src tools tests -type d -name __pycache__ -prune -exec rm -rf -- {} +

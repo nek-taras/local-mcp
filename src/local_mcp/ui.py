@@ -20,7 +20,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .design import ACCENT, CENTER, STYLE, Form, box, button, field, pix, symbol, text
+from .design import (
+    ACCENT,
+    CENTER,
+    STYLE,
+    Form,
+    box,
+    button,
+    field,
+    pix,
+    symbol,
+    text,
+)
 from .ipc import Admin, dev_root
 from .permissions import ToolPicker
 from .tray import Tray
@@ -84,7 +95,6 @@ class Window(QMainWindow):
         self.busy = False
         self.page = "Variables"
         self.setWindowTitle("Local MCP — Development" if dev else "Local MCP")
-        self.setWindowIcon(QIcon(pix("logo", 40)))
         self.tray = Tray(self, PAGES)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -158,7 +168,7 @@ class Window(QMainWindow):
         ):
             self.send("status")
 
-    def send(self, op, **params):
+    def send(self, op, *, conflict=False, **params):
         if self.busy:
             if op != "status":
                 QTimer.singleShot(60, self, lambda: self.send(op, **params))
@@ -194,7 +204,7 @@ class Window(QMainWindow):
                 if op == "status":
                     self.render("disconnected")
                 elif str(exc) == "conflict":
-                    self.send("metadata")
+                    self.send("metadata", conflict=True)
                 else:
                     self.note.setText(
                         {
@@ -205,6 +215,9 @@ class Window(QMainWindow):
                     )
                     self.note.show()
                 return
+            except PermissionError:
+                self.render("disconnected" if self.dev else "denied")
+                return
             except (OSError, EOFError, ValueError):
                 self.render("disconnected")
                 return
@@ -212,7 +225,19 @@ class Window(QMainWindow):
             if op == "status" and self.state.get("status") == status:
                 return
             token = result.pop("token", None)
-            self.render(status, result, prompt=op != "lock")
+            if result.get("refresh_failed"):
+                self.render("disconnected")
+                self.note.setText(
+                    "Operation succeeded. Reconnect to refresh the dashboard."
+                )
+                self.note.show()
+            else:
+                self.render(status, result, prompt=op != "lock")
+            if conflict:
+                self.note.setText(
+                    "Your change was not saved. Review the updated vault and enter it again."
+                )
+                self.note.show()
             if token:
                 self.show_token(token)
 
@@ -263,6 +288,11 @@ class Window(QMainWindow):
             "recovery": ("Vault missing", "Restore your encrypted backup to continue."),
             "unlocked": ("Vault in use", "Another operator session is active."),
             "connecting": ("Connecting…", "Checking the local service."),
+            "denied": (
+                "Access denied",
+                "Sign out of Ubuntu and sign back in after installation. "
+                "If this continues, check that your account belongs to local-mcp-admin.",
+            ),
             "disconnected": (
                 "Service unavailable",
                 "Trying to reconnect to the local service…",
@@ -678,6 +708,10 @@ class Window(QMainWindow):
 
 def application():
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName("local-mcp")
+    app.setApplicationDisplayName("Local MCP")
+    app.setDesktopFileName("local-mcp")
+    app.setWindowIcon(QIcon(pix("logo", 128)))
     app.setStyle("Fusion")
     app.setFont(QFont(["Lato", "Ubuntu Sans", "Noto Sans", "sans-serif"]))
     palette = app.style().standardPalette()

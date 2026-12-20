@@ -4,7 +4,7 @@ A local agent can call approved Python tools without receiving their upstream AP
 
 The included tool counts words and requires no external account. A [credentialed example](tests/fixtures/get_title.py) uses a synthetic upstream in tests. No external integration is enabled by default.
 
-[Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
+[Install on Ubuntu](#ubuntu-desktop-installation) · [Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
 
 ## Run locally without installing a service
 
@@ -44,17 +44,79 @@ Run tests as a regular user. The integration test binds private temporary Unix s
 
 ## Ubuntu Desktop installation
 
-Use a trusted checkout controlled by the operator. Install uv. The Qt desktop UI is included in the locked dependencies. On minimal Ubuntu desktops, install libxcb-cursor0 if the Qt xcb plugin requires it. Use two existing accounts. The operator logs into the desktop. The agent must run as a separate unprivileged user without sudo, Docker access, operator session access or write access to this checkout. Replace the account names below. The installer creates a system user named local-mcp and adds the selected accounts to separate socket groups. Reserve these account and group names for this application.
+If you saw `id: 'desktopuser': no such user`, the example used a placeholder. **Keep your existing desktop account.** The commands below use `$(id -un)` to read its name. If the build already succeeded, skip to step 2. You can retry without uninstalling.
+
+### 1. Prepare Ubuntu Desktop
+
+Open a terminal as the desktop user who will manage the vault (the **operator**). This account needs sudo access. Run the commands from the root of a trusted Local MCP checkout containing `Makefile` and `uv.lock`. The agent must have no write access to it.
+
+On Ubuntu Desktop 24.04 with systemd, install the prerequisites and check the system Python version. Release builds require Python 3.12–3.14 at `/usr/bin/python3`. The build installs Qt from the lockfile.
 
 ```sh
-make install OPERATOR=desktopuser AGENTS=agentuser
+sudo apt update
+sudo apt install make python3 curl ca-certificates libxcb-cursor0
+/usr/bin/python3 --version
+uv --version
+```
+
+If `uv` is missing, use the [official uv installer](https://docs.astral.sh/uv/getting-started/installation/) as your desktop user.
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv --version
+```
+
+### 2. Create or choose an agent account
+
+The **agent** runs your AI client and its MCP child. It needs a separate, unprivileged Linux account. Check your desktop username and whether the proposed agent name is taken.
+
+```sh
+id -un
+id agentuser
+```
+
+If `id agentuser` reports **no such user**, create it with Ubuntu's [adduser](https://manpages.ubuntu.com/manpages/noble/man8/adduser.8.html). This creates a home directory and leaves password login disabled. You can start a shell for it from the operator account in step 4.
+
+```sh
+sudo adduser --disabled-password --comment "Local MCP agent" agentuser
+```
+
+If the name is taken, reuse it only if it already belongs to your dedicated agent. Otherwise choose a fresh name and replace `agentuser` throughout these steps, including the creation command.
+
+```sh
+id
+id agentuser
+```
+
+Check that the UIDs are different and neither is zero. The agent must have no sudo privileges, Docker access or access to your desktop session. The installer rejects agents in `sudo`, `docker`, `lxd` or `local-mcp-admin`. Leave the `local-mcp` service account and the `local-mcp`, `local-mcp-admin` and `local-mcp-agent` groups for the installer to create.
+
+### 3. Install and check the service
+
+Run Make as the operator. **Do not run `sudo make install`**. Make checks the account names, builds the release, verifies the systemd units and invokes sudo for `scripts/install`. Enter your operator password when prompted.
+
+```sh
+make install OPERATOR="$(id -un)" AGENTS=agentuser
 make status
 ```
 
-Run Make as the operator on the target machine. The install target builds the release, verifies the staged units and invokes sudo only for scripts/install. For multiple agent accounts, use `AGENTS="agent1 agent2"`. Installation copies the non-editable environment and reviewed tools to /opt/local-mcp, installs systemd units and desktop launchers, then starts the locked service. The system Python interpreter is required at runtime. Sign out and back in to refresh group memberships for both users.
+For multiple agents, repeat step 2 for each account and supply all names together, for example `AGENTS="agent1 agent2"`.
+
+The installer copies the release and reviewed tools to `/opt/local-mcp`, installs the desktop launchers and starts the service locked. Expect `local-mcp.service` and both sockets to be active. If a unit fails, run `make logs`.
+
+**Sign out of Ubuntu and sign back in** to pick up the new groups. Restart any existing agent sessions too. In a fresh desktop terminal, verify that the first command lists `local-mcp-admin` and the second lists `local-mcp-agent`.
+
+```sh
+id -nG
+sudo -iu agentuser id -nG
+```
+
+Local MCP starts automatically at desktop login. If you need to reopen it, use the application launcher or `make ui` from your normal desktop terminal. Avoid launching the UI with `sg` or `sudo`. GNOME can deny access to desktop settings in those sessions, leaving the system title bar without its close button. If that happens, choose **Lock and quit**, sign out fully and sign back in.
+
+### 4. Unlock the vault and connect the agent
 
 1. Open **Local MCP** from the desktop launcher or wait for its login prompt. Choose a long, unique passphrase. There is no password reset.
-2. Under **Variables**, add or replace the named credentials your tools need. Values are write-only. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
+2. Skip this step for `count_words`. Under **Variables**, add or replace the named credentials your tools need. Values are write-only. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
 3. Under **Clients**, select **Create client**, enter a label, choose the agent account and grant count_words. Save the token immediately. It is shown once. Each client should have its own token.
 4. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
 
@@ -69,11 +131,30 @@ Run Make as the operator on the target machine. The install target builds the re
 }
 ```
 
+To start the agent manually, open a separate terminal and switch to its account.
+
+```sh
+sudo -iu agentuser
+id -un
+```
+
+Check that the output is `agentuser`. Install or launch your AI client in this account using its own home directory and the configuration above. Local MCP does not install the AI client. With the vault unlocked, ask the client to call `count_words` with `{"text":"hello world"}`. Expect `{"count":2}`. Run `exit` to return to the operator shell when finished.
+
 In **Clients**, use **Edit permissions** to change grants. Search by tool name, or enter several words to match all of them. Bulk selection and clearing apply only to the filtered list. **Selected only** lets you review grants before saving. Clear the search to review all selected tools. Newly added tools require an explicit grant.
 
 To remove an active or revoked client, open **Clients → ⋯ → Delete client** and confirm. This removes its record and permissions from the vault and invalidates its token. **Revoke token** keeps the client listed. Neither action can undo a request already sent upstream.
 
 Ensure your client forwards LOCAL_MCP_TOKEN to the child. Never put it in command arguments or a shared repository. Refresh discovery after unlocking or changing permissions. Rotation requires replacing the token and restarting the child. Revocation prevents further calls. Anyone able to act as that agent user and read its token can exercise its grants.
+
+### Test the installed service from a terminal
+
+You can verify the installed MCP server without setting up an AI client. Unlock the vault and create a temporary client for `agentuser` with only `count_words` selected. Keep the token local. From the checkout in your **operator** terminal run the following.
+
+```sh
+make test-installed AGENT=agentuser
+```
+
+Enter your Ubuntu password if sudo asks, then paste the temporary client token at the hidden prompt. The command runs the installed Python interpreter as the agent, checks access to the admin socket and directories, and uses the MCP SDK to launch the installed stdio server. Expect four PASS lines covering permissions, discovery, word count and invalid input. Check `make logs` as the operator for the agent UID and the call outcomes. Delete the temporary client when finished. This test leaves the service running.
 
 ## System tray
 
@@ -94,12 +175,10 @@ Run commands from the project root as the operator. The server discovers Python 
 Save this example as `tools/count_lines.py`. It works without a credential or network connection.
 
 ```python
-from pydantic import BaseModel
-
-from local_mcp.tools_api import ToolContext, tool
+from local_mcp.tools_api import ToolContext, ToolResult, tool
 
 
-class LineCount(BaseModel):
+class LineCount(ToolResult):
     count: int
 
 
@@ -112,7 +191,8 @@ async def count_lines(ctx: ToolContext, text: str) -> LineCount:
 - Match the filename and function name exactly. Use a lowercase letter first, then lowercase letters, digits or underscores, up to 64 characters total.
 - Define exactly one decorated async function per file. Put it directly in `tools/`. Keep tests outside this folder. The loader rejects symlinks and tries to register every top-level Python file, including helper files.
 - Start with `ctx: ToolContext`. The server supplies it. Give each public argument a type and no default value. The docstring becomes the description the agent sees.
-- Annotate the return type with a Pydantic model and return an instance of that model. Include only fields the agent should receive.
+- Use `ToolResult` for the return model and nested models. It enables strict validation and forbids extra fields. Return an instance of the declared model. When upgrading existing tools, replace plain `BaseModel` bases with `ToolResult`.
+- Keep all fields required, including nullable fields. Omit aliases, defaults and default factories. Use JSON scalars, lists, string-keyed dictionaries or nested models. Registration checks that validation and serialization publish the same schema. Descriptions and schemas are visible to agents.
 - If a tool needs a new runtime package, use `uv add package-name` with the actual package name. Include the updated `pyproject.toml` and `uv.lock` with the change.
 
 ### 2. Declare credentials only if needed
@@ -138,7 +218,7 @@ make tools
 make check
 ```
 
-Look for `count_lines` in the output of `make tools`. This checks the checkout, without changing the running server. A single invalid module can prevent startup. Add tests for your tool under `tests/` and use synthetic credentials for API tests.
+Look for `count_lines` in the output of `make tools`. This checks the checkout, without changing the running server. An invalid module stops startup. Both `make tools` and the daemon report the module name and failure category. Invalid filenames appear as `<invalid filename>`. Add tests for your tool under `tests/` and use synthetic credentials for API tests.
 
 ### 4. Reload the development server
 
@@ -154,12 +234,14 @@ If you use `make dev`, choose **Lock and quit** in the tray or press Ctrl+C in i
 4. Run the following as the operator. Make builds the release, verifies the systemd units and requests sudo for installation.
 
 ```sh
-make install OPERATOR=desktopuser AGENTS=agentuser
+make install OPERATOR="$(id -un)" AGENTS=agentuser
 make status
 make ui
 ```
 
-For multiple agent accounts, use `make install OPERATOR=desktopuser AGENTS="agent1 agent2"`. No uninstall or separate restart is needed. The installer preserves the vault, client tokens and existing grants. Grants follow tool names, so give a tool a new name if it gains broader powers. Reusing an old name can restore access for clients that still have that grant.
+**Upgrading to local protocol v2** requires restarting each running `local-mcp stdio` child. After opening the updated UI and unlocking the vault, restart the MCP connection in each agent or relaunch the agent, then refresh its tool list. The daemon rejects unversioned and v1 messages. Existing tokens still work.
+
+For multiple agent accounts, use `make install OPERATOR="$(id -un)" AGENTS="agent1 agent2"`. The installer restarts the daemon and preserves the vault, client tokens and existing grants. Grants follow tool names, so give a tool a new name if it gains broader powers. Reusing an old name can restore access for clients that still have that grant.
 
 ## Grant and verify access
 
@@ -169,9 +251,16 @@ For multiple agent accounts, use `make install OPERATOR=desktopuser AGENTS="agen
 
 If the tool appears in `make tools` but is absent from **Tools**, check which instance you opened and whether it was updated. For an installed service, inspect `make status` and `make logs`. If startup fails after an update, restore the last working checkout, including its lockfile, and rerun the same install command. If the dashboard shows **Ready** but the agent cannot see the tool, check the client token, Linux account and grants.
 
+### Large tool lists
+
+MCP clients should follow `nextCursor` on `tools/list` until it is absent. The daemon returns up to 512 tools per page in name order and caps each local reply at 1 MiB. A single schema that cannot fit returns `too_large`. Each page requires fresh authorization. Restart discovery from the first page after a vault edit, lock or daemon restart.
+
+The dashboard fetches metadata in chunks after a successful unlock or edit. If refresh fails after a save, copy any one-time token shown and reconnect to check the saved state before repeating the change. Each individual grant update still needs to fit in one request.
+
 ## Operations
 
 - Use `make ui` to open the installed desktop window. Inspect service and socket status with `make status`. Use `make logs` for recent events or `make follow` to stream them. The daemon accepts local Unix sockets only.
+- In the service journal, match `request` to a local reply. Audit events include the timestamp, peer UID, operation, elapsed milliseconds and outcome. The daemon adds the client ID after authentication and the tool name after authorization. A dash indicates no approved identifier. A saved vault change has `committed=1`. Successful status polls are omitted.
 - For an offline backup, lock the vault and stop all units with `make stop`. Preserve /var/lib/local-mcp and /etc/local-mcp with ownership and permissions. Keep backups encrypted and private.
 - To restore, stop all units, restore the directory with service ownership and 0700 mode, and check configured numeric UIDs. Keep agents offline until you have reconciled restored grants and rotated affected tokens. Old backups can revive revoked credentials. Start the service with `make start`.
 - Update by rebuilding and installing from a reviewed revision. Roll back by rebuilding a compatible previous revision and reinstalling. The installer retains previous code under /opt/local-mcp/release.* and leaves the vault intact.

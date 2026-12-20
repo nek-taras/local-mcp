@@ -49,6 +49,7 @@ done
 printf '%s\n' "$operator" > /etc/local-mcp/operator
 printf '{"operator":%s,"agents":[%s]}\n' "$operator" "$(IFS=,; echo "${agents[*]}")" > /etc/local-mcp/config.json
 install -m755 packaging/local-mcp packaging/local-mcp-ui /usr/local/bin/
+install -m644 build/local-mcp.svg /opt/local-mcp/
 install -m644 packaging/local-mcp.desktop /usr/local/share/applications/
 install -m644 packaging/local-mcp.desktop /etc/xdg/autostart/
 install -m644 packaging/systemd/* /etc/systemd/system/

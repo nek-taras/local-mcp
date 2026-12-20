@@ -1,7 +1,9 @@
 import asyncio
 import os
+import runpy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
@@ -45,6 +47,7 @@ async def exercise_client(user, service):
             args=["stdio", "--dev"],
             env={"LOCAL_MCP_TOKEN": token, "HOME": os.environ["HOME"]},
         )
+        await runpy.run_path("scripts/test_installed.py")["exercise"](params)
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await session.initialize()
             assert [t.name for t in (await session.list_tools()).tools] == [
@@ -68,3 +71,27 @@ def test_protocol():
         ipc.unique([("op", 1), ("op", 2)])
     with pytest.raises(Error):
         ipc.length(bytes(4))
+
+
+@pytest.mark.parametrize("name", ["admin.sock", "agent.sock"])
+def test_installed_socket_identity(monkeypatch, name):
+    path = ipc.ROOT / name
+    service = SimpleNamespace(pw_uid=995)
+    monkeypatch.setattr(ipc.pwd, "getpwnam", {"local-mcp": service}.__getitem__)
+    monkeypatch.setattr(ipc, "uid", lambda peer: peer)
+    owner = SimpleNamespace(st_uid=0, st_mode=0o755)
+    socket = SimpleNamespace(st_uid=0, st_mode=0o660)
+    monkeypatch.setattr(Path, "lstat", lambda item: socket if item == path else owner)
+    monkeypatch.setattr(Path, "is_symlink", lambda item: False)
+
+    ipc.verify(0, path)
+    ipc.verify(service.pw_uid, path)
+    with pytest.raises(Error, match="unsafe_socket"):
+        ipc.verify(1000, path)
+    socket.st_uid = service.pw_uid
+    with pytest.raises(Error, match="unsafe_socket"):
+        ipc.verify(service.pw_uid, path)
+    socket.st_uid = 0
+    owner.st_mode = 0o775
+    with pytest.raises(Error, match="unsafe_socket"):
+        ipc.verify(service.pw_uid, path)

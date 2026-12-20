@@ -7,55 +7,93 @@ import socket
 from collections import Counter
 from pathlib import Path
 
+from .audit import Event
 from .ipc import ROOT, frame, read, uid
-from .registry import discover, trusted
+from .protocol import failure, parse_request, success
+from .registry import RegistrationError, discover, trusted
 from .service import Service
 from .vault import Error, Vault
+
+
+async def dispatch(service, admin, reader, writer, event, message):
+    event.identify(message, admin)
+    op, params = parse_request(message, admin)
+    operation = (
+        service.admin(writer, op, **params)
+        if admin
+        else service.agent(event.uid, op, event=event, **params)
+    )
+    work = asyncio.create_task(operation)
+    closed = asyncio.create_task(reader.read(1))
+    try:
+        await asyncio.wait([work, closed], return_when=asyncio.FIRST_COMPLETED)
+        if not work.done() or work.cancelled():
+            raise Error("cancelled")
+        result = work.result()
+        event.committed = admin and op not in ("metadata", "status", "unlock", "lock")
+        return frame(success(event.request_id, op, result))
+    finally:
+        closed.cancel()
+        work.cancel()
+        await asyncio.gather(work, closed, return_exceptions=True)
 
 
 async def handle(service, admin, reader, writer, operator, counts):
     user = uid(writer.get_extra_info("socket"))
     counts[user] += 1
     try:
-        if counts[user] > 32 or not (
-            user == operator if admin else user in service.agents
-        ):
+        if not (user == operator if admin else user in service.agents):
+            Event(user, "connect").record("denied")
+            return
+        if counts[user] > 32:
+            Event(user, "connect").record("busy")
             return
         while True:
-            async with asyncio.timeout(None if admin else 5):
-                message = await read(reader, idle=admin)
+            # Exclude idle time between requests on the persistent admin socket.
+            first = await reader.read(1) if admin else b""
+            if admin and not first:
+                return
+            event = Event(user)
             try:
-                if not isinstance(message, dict):
-                    raise Error("invalid_input")
-                method = service.admin if admin else service.agent
-                work = asyncio.create_task(method(writer if admin else user, **message))
+                async with asyncio.timeout(5):
+                    message = await read(reader, first)
+            except asyncio.IncompleteReadError as exc:
+                if first or exc.partial or exc.expected != 4:
+                    event.record("invalid_input")
+                return
+            except TimeoutError:
+                event.record("timeout")
+                return
+            except Error as exc:
+                event.record(str(exc))
+                writer.write(frame(failure(event.request_id, str(exc))))
+                async with asyncio.timeout(5):
+                    await writer.drain()
+                return
+            try:
+                output = await dispatch(service, admin, reader, writer, event, message)
+                event.record("ok")
+            except asyncio.CancelledError:
+                event.record("cancelled")
+                raise
+            except Exception as exc:
+                code = str(exc) if isinstance(exc, Error) else "invalid_input"
+                response = failure(event.request_id, code)
+                event.record(response["error"])
+                output = frame(response)
+            finally:
                 del message
-                closed = asyncio.create_task(reader.read(1))
-                try:
-                    await asyncio.wait(
-                        [work, closed], return_when=asyncio.FIRST_COMPLETED
-                    )
-                    if closed.done():
-                        return
-                    output = frame({"result": work.result()})
-                finally:
-                    closed.cancel()
-                    work.cancel()
-                    await asyncio.gather(work, closed, return_exceptions=True)
-                    del work
-            except Error as e:
-                output = frame({"error": str(e)})
-            except Exception:
-                output = frame({"error": "invalid_input"})
             writer.write(output)
             del output
             async with asyncio.timeout(5):
                 await writer.drain()
             if not admin:
                 return
-    except Exception:
+    except (OSError, TimeoutError):
         pass
     finally:
+        if service.owner is writer:
+            Event(user, "lock").record("disconnected")
         service.disconnect(writer)
         writer.close()
         counts[user] -= 1
@@ -113,6 +151,8 @@ def main():
     logging.getLogger("asyncio").disabled = True
     try:
         asyncio.run(run())
+    except RegistrationError as exc:
+        raise SystemExit(str(exc)) from None
     except Exception:
         raise SystemExit(
             "Service startup failed. Check configuration, tools and sockets."

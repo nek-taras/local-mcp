@@ -1,5 +1,6 @@
 import asyncio
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -65,13 +66,13 @@ async def provision(s):
     result = await s.admin(
         "owner", "create", revision=0, label="sample", uid=uid, grants=["get_title"]
     )
-    return result["token"], next(iter(result["clients"]))
+    return result["token"], next(iter(s.metadata()["clients"]))
 
 
 async def test_policy(service, monkeypatch, caplog):
     s = service
     token, cid = await provision(s)
-    assert await s.agent(uid, "list", token) == []
+    assert (await s.agent(uid, "list", token))["tools"] == []
     for user, t in [(uid + 1, token), (uid, token + "x"), (uid, "bad")]:
         with pytest.raises(Error, match="unauthenticated"):
             await s.agent(user, "list", t)
@@ -117,7 +118,7 @@ async def test_policy(service, monkeypatch, caplog):
     assert s.vault.status() == "locked"
 
 
-@pytest.mark.parametrize("op", ["revoke", "delete_client"])
+@pytest.mark.parametrize("op", ["revoke", "delete_client", "rotate", "grants"])
 async def test_access_removed_during_call(service, monkeypatch, op):
     s = service
     token, cid = await provision(s)
@@ -133,9 +134,11 @@ async def test_access_removed_during_call(service, monkeypatch, op):
     monkeypatch.setattr(HTTP, "get_json", wait)
     task = asyncio.create_task(s.agent(uid, "call", token, "get_title", {"issue": 1}))
     await asyncio.wait_for(started.wait(), 2)
-    await s.admin("owner", op, revision=2, id=cid)
+    params = {"grants": []} if op == "grants" else {}
+    await s.admin("owner", op, revision=2, id=cid, **params)
     done.set()
-    with pytest.raises(Error):
+    expected = "unavailable" if op == "grants" else "unauthenticated"
+    with pytest.raises(Error, match=expected):
         await task
 
 
@@ -169,14 +172,55 @@ async def test_delete_client(service, revoked):
     with pytest.raises(Error, match="conflict"):
         await service.admin("owner", "delete_client", revision=0, id=cid)
     assert cid in service.metadata()["clients"]
-    result = await service.admin(
-        "owner", "delete_client", revision=state["revision"], id=cid
-    )
-    assert cid not in result["clients"]
+    await service.admin("owner", "delete_client", revision=state["revision"], id=cid)
+    assert cid not in service.metadata()["clients"]
     with pytest.raises(Error, match="unauthenticated"):
         await service.agent(uid, "list", token)
     service.disconnect("owner")
-    restored = await service.admin("new", "unlock", password=password)
-    assert cid not in restored["clients"]
+    await service.admin("new", "unlock", password=password)
+    assert cid not in service.metadata()["clients"]
     assert service.vault.state.variables["ISSUES_KEY"] == key
-    assert await service.agent(uid, "list", other["token"]) == []
+    assert (await service.agent(uid, "list", other["token"]))["tools"] == []
+
+
+async def test_reject_mutated_output(service, monkeypatch):
+    token, _ = await provision(service)
+    await service.admin("owner", "set", revision=1, name="ISSUES_KEY", value=key)
+    original = service.registry["get_title"]
+
+    async def bad_result(ctx, issue):
+        return original.output(title="safe").model_copy(
+            update={"unexpected": "private"}
+        )
+
+    monkeypatch.setattr(
+        service, "registry", {"get_title": replace(original, fn=bad_result)}
+    )
+    with pytest.raises(Error, match="execution_failed"):
+        await service.agent(uid, "call", token, "get_title", {"issue": 1})
+
+
+async def test_independent_grants_across_registry_changes(service):
+    first, _ = await provision(service)
+    second = await service.admin(
+        "owner", "create", revision=1, label="second", uid=uid, grants=[]
+    )
+    await service.admin("owner", "set", revision=2, name="ISSUES_KEY", value=key)
+    original = service.registry
+    service.disconnect("owner")
+    for registry, expected in [
+        (discover(Path("tools"), production=False), []),
+        (original, ["get_title"]),
+    ]:
+        service = Service(Vault(service.vault.path.parent), registry, {uid})
+        await service.admin("owner", "unlock", password=password)
+        for token, names in [(first, expected), (second["token"], [])]:
+            tools = (await service.agent(uid, "list", token))["tools"]
+            assert [tool["name"] for tool in tools] == names
+            assert token not in service.vault.state.model_dump_json()
+            assert token not in str(service.metadata())
+            with pytest.raises(Error, match="unavailable"):
+                await service.agent(uid, "call", token, "count_words", {"text": "a"})
+        with pytest.raises(Error, match="unavailable"):
+            await service.agent(uid, "call", second["token"], "get_title", {"issue": 1})
+        service.disconnect("owner")
