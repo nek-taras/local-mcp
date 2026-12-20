@@ -1,6 +1,7 @@
 """Local MCP desktop operator. IPC stays on a single worker thread."""
 
 import fcntl
+import json
 import os
 import pwd
 import re
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMenu,
+    QPlainTextEdit,
     QScrollArea,
     QWidget,
 )
@@ -388,6 +390,8 @@ class Window(QMainWindow):
         row.addWidget(text(self.page, "title"))
         row.addStretch()
         records = list(self.records())
+        if self.page == "Clients":
+            row.addWidget(button("Connect agent", self.connect_agent, "", "clients"))
         if action and records:
             row.addWidget(
                 button(
@@ -554,6 +558,7 @@ class Window(QMainWindow):
                 menu.addAction("Delete variable", delete)
         else:
             if status != "Revoked":
+                menu.addAction("Connect agent", lambda: self.connect_agent(key))
                 menu.addAction("Edit permissions", lambda: self.client_form(key))
 
                 def change(op):
@@ -707,6 +712,87 @@ class Window(QMainWindow):
                 )
         form.deleteLater()
 
+    def connect_agent(self, cid=None):
+        client = self.state["clients"].get(cid)
+        mode = "Development mode" if self.dev else "Local service"
+        form = Form(self, "Connect an agent", mode + "  ·  MCP over stdio")
+        form.setMinimumWidth(560)
+        if client:
+            setup = f"Run the agent as {account(client['uid'])} using the token for {client['label']}."
+        else:
+            setup = (
+                "Create a client, grant the tools it needs and save its token. "
+                "Run the agent under the Linux account selected for that client."
+            )
+        if self.dev:
+            setup += " Keep make dev running and use the same HOME directory."
+        form.body.addWidget(
+            text(
+                "1. Run the agent under the client’s Linux account"
+                if client
+                else "1. Create or choose a client",
+                "field",
+            )
+        )
+        form.body.addWidget(text(setup, "muted", True))
+
+        line, row = box(True)
+        row.addWidget(text("2. Add the server to your agent", "field"))
+        row.addStretch()
+        command = (
+            str(Path(sys.executable).with_name("local-mcp"))
+            if self.dev
+            else "/usr/local/bin/local-mcp"
+        )
+        args = ["stdio", "--dev"] if self.dev else ["stdio"]
+        config = json.dumps(
+            {"mcpServers": {"local": {"command": command, "args": args}}}, indent=2
+        )
+
+        def copy():
+            QApplication.clipboard().setText(config)
+            copy_button.setText("Copied")
+
+        copy_button = button("Copy JSON", copy, "bulk", "copy")
+        row.addWidget(copy_button)
+        form.body.addWidget(line)
+        form.body.addWidget(
+            text(
+                "Merge this example into your agent’s MCP settings. The token is separate.",
+                "muted",
+                True,
+            )
+        )
+        preview = QPlainTextEdit()
+        preview.setPlainText(config)
+        preview.setReadOnly(True)
+        preview.setAccessibleName("MCP server configuration")
+        preview.setObjectName("config")
+        preview.setMinimumHeight(155)
+        form.body.addWidget(preview, 1)
+
+        form.body.addWidget(text("3. Set LOCAL_MCP_TOKEN and reconnect", "field"))
+        form.body.addWidget(
+            text(
+                "Use your agent’s secret settings to pass the client token as LOCAL_MCP_TOKEN "
+                "to the server process. If you lost it, choose Rotate token in the client menu.",
+                "muted",
+                True,
+            )
+        )
+        form.body.addWidget(
+            text(
+                "Unlock the vault, restart the agent’s MCP connection and refresh its tools. "
+                "Only granted tools with all required variables appear.",
+                "muted",
+                True,
+            )
+        )
+        form.actions("Done", form.accept, cancel=False)
+        form.resize(620, min(640, self.screen().availableGeometry().height() - 60))
+        form.exec()
+        form.deleteLater()
+
     def show_token(self, token):
         form = Form(
             self,
@@ -724,6 +810,14 @@ class Window(QMainWindow):
 
         copy_button = button("Copy token", copy, "", "copy")
         form.body.addWidget(copy_button)
+        form.body.addWidget(
+            text(
+                "Save this as LOCAL_MCP_TOKEN in your agent’s secret settings. "
+                "Open Clients → Connect agent for the server configuration.",
+                "muted",
+                True,
+            )
+        )
         form.actions("Done", form.accept, cancel=False)
         form.exec()
         edit.clear()

@@ -18,7 +18,7 @@ Without Make, run `uv run --locked --python /usr/bin/python3 local-mcp dev`.
 
 The server runs in the foreground and opens the desktop UI. Set a development password, then use **Clients → Create client** to issue a token for your own account and grant count_words. On desktops with a system tray, closing the window leaves the development server running. Choose **Lock and quit** or press Ctrl+C in the terminal to stop it. The encrypted vault persists in ~/.local-mcp-dev/. Restart to pick up changes in tools/.
 
-Configure your agent to launch the absolute path to this checkout's .venv/bin/local-mcp with arguments `["stdio", "--dev"]`. Provide LOCAL_MCP_TOKEN through the agent's private environment settings. Use the same Linux account and HOME for both processes.
+Open **Clients → Connect agent** and select **Copy JSON** for this checkout’s configuration. Configure your agent to launch the absolute path to this checkout's .venv/bin/local-mcp with arguments `["stdio", "--dev"]`. Provide LOCAL_MCP_TOKEN through the agent's private environment settings. Use the same Linux account and HOME for both processes.
 
 **Use test credentials only.** This mode allows the agent and operator to share a Linux account and loads code directly from your checkout. The installed service keeps its separate account and socket checks.
 
@@ -119,7 +119,7 @@ Local MCP starts automatically at desktop login. If you need to reopen it, use t
 1. Open **Local MCP** from the desktop launcher or wait for its login prompt. Choose a long, unique passphrase. There is no password reset.
 2. Skip this step for `count_words`. Under **Variables**, add or replace the values your tools need. Input defaults to **Password**. Select **Normal text** to see what you type, for example a folder path. Saved values remain write-only in both modes. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
 3. Under **Clients**, select **Create client**, enter a label, choose the agent account and grant count_words. Save the token immediately. It is shown once. Each client should have its own token.
-4. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
+4. Open **Clients → ⋯ → Connect agent** for the selected client. Select **Copy JSON** to copy the server settings without the token. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
 
 ```json
 {

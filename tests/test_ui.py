@@ -1,7 +1,11 @@
+import json
+import sys
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton
+from PySide6.QtWidgets import QLabel, QLineEdit, QPlainTextEdit, QPushButton
 
 from local_mcp.permissions import ToolPicker
 from local_mcp.ui import Window, application
@@ -273,6 +277,7 @@ def test_delete_client_menu(desktop, revoked):
         menu = app.activePopupWidget()
         menu.close()
         actions = {action.text(): action for action in menu.actions()}
+        assert ("Connect agent" in actions) is not revoked
         assert ("Revoke token" in actions) is not revoked
         actions["Delete client"].trigger()
 
@@ -404,3 +409,49 @@ def test_desktop_identity_and_window_controls(desktop):
     assert window.windowFlags() & Qt.WindowType.WindowTitleHint
     assert window.windowFlags() & Qt.WindowType.WindowCloseButtonHint
     assert not window.windowFlags() & Qt.WindowType.FramelessWindowHint
+
+
+@pytest.mark.parametrize("dev", [True, False])
+def test_connect_agent(desktop, monkeypatch, dev):
+    app, window = desktop
+    monkeypatch.setattr(window, "dev", dev)
+    monkeypatch.setattr(window, "confirm", lambda *args: True)
+    dashboard(window)
+    window.navigate("Clients")
+    monkeypatch.setenv("LOCAL_MCP_TOKEN", "never-copy-this")
+    copied = []
+    monkeypatch.setattr(app.clipboard(), "setText", copied.append)
+
+    def inspect_guide():
+        guide = app.activeModalWidget()
+        try:
+            preview = guide.findChild(QPlainTextEdit)
+            assert preview.isReadOnly()
+            click(guide, "Copy JSON")
+            assert copied[-1] == preview.toPlainText()
+            instructions = " ".join(
+                label.text() for label in guide.findChildren(QLabel)
+            )
+            assert "LOCAL_MCP_TOKEN" in instructions
+            assert "never-copy-this" not in instructions
+            if not dev:
+                assert "My Agent" in instructions and "UID 1234" in instructions
+        finally:
+            guide.accept()
+
+    QTimer.singleShot(0, inspect_guide)
+    if dev:
+        click(window.centralWidget(), "Connect agent")
+    else:
+        window.state["clients"]["id"] = {"label": "My Agent", "uid": 1234}
+        window.connect_agent("id")
+    assert json.loads(copied[0]) == {
+        "mcpServers": {
+            "local": {
+                "command": str(Path(sys.executable).with_name("local-mcp"))
+                if dev
+                else "/usr/local/bin/local-mcp",
+                "args": ["stdio", "--dev"] if dev else ["stdio"],
+            }
+        }
+    }

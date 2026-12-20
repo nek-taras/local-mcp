@@ -162,6 +162,7 @@ QPushButton#nav:hover,QPushButton#plain:hover {background:#eaedf6;}
 QPushButton#selected {color:#583bce;background:#e9e5ff;}
 QPushButton#plain {padding:6px;}
 QPushButton:focus,QPushButton#nav:focus,QPushButton#plain:focus {border-color:#9987fb;}
+QPlainTextEdit#config {background:#f6f7fc;border:1px solid #dde0eb;border-radius:8px;padding:7px;font-family:"DejaVu Sans Mono";font-size:13px;}
 QLineEdit,QComboBox {background:white;color:#20243a;selection-background-color:#6146df;border:1px solid #dde0eb;padding:10px;border-radius:8px;}
 QLineEdit:focus,QComboBox:focus {border:1px solid #745be9;}
 QComboBox::drop-down {border:none;width:26px;}
