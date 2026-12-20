@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton
 
 from local_mcp.permissions import ToolPicker
 from local_mcp.ui import Window, application
+from local_mcp.vault import Error
 
 
 @pytest.fixture
@@ -273,11 +274,7 @@ def test_tray_lock_hidden_and_reopen(desktop, monkeypatch):
 
     monkeypatch.setattr(window.client, "send", send)
     tray.lock_action.trigger()
-    for _ in range(100):
-        if not window.busy:
-            break
-        QTest.qWait(20)
-    assert not window.busy
+    wait_for_request(window)
     assert calls == ["lock"]
     assert window.isHidden()
     assert "Vault locked" in tray.toolTip()
@@ -303,3 +300,57 @@ def test_tray_clears_pending_password_and_falls_back(desktop, monkeypatch):
     monkeypatch.setattr(window.tray, "available", lambda: False)
     window.sync_tray()
     assert window.close()
+
+
+def wait_for_request(window):
+    for _ in range(100):
+        if not window.busy:
+            return
+        QTest.qWait(20)
+    pytest.fail("UI request timed out")
+
+
+def test_installed_permission_error(desktop, monkeypatch):
+    _, window = desktop
+    monkeypatch.setattr(window, "dev", False)
+
+    def denied(op):
+        raise PermissionError()
+
+    monkeypatch.setattr(window.client, "send", denied)
+    window.send("status")
+    wait_for_request(window)
+    assert "Access denied" in window.tray.toolTip()
+    assert any(
+        "local-mcp-admin" in label.text()
+        for label in window.centralWidget().findChildren(QLabel)
+    )
+
+
+def test_conflict_refreshes_without_replaying_edit(desktop, monkeypatch):
+    _, window = desktop
+    dashboard(window)
+    current = dict(window.state, revision=2)
+    calls = []
+
+    def send(op, **params):
+        calls.append(op)
+        if op == "delete":
+            raise Error("conflict")
+        return current
+
+    monkeypatch.setattr(window.client, "send", send)
+    window.send("delete", name="TEST_KEY")
+    wait_for_request(window)
+    assert calls == ["delete", "metadata"]
+    assert window.state["revision"] == 2
+    assert window.note.isVisible() and "not saved" in window.note.text()
+
+
+def test_desktop_identity_and_window_controls(desktop):
+    app, window = desktop
+    assert app.desktopFileName() == app.applicationName() == "local-mcp"
+    assert not window.windowIcon().isNull()
+    assert window.windowFlags() & Qt.WindowType.WindowTitleHint
+    assert window.windowFlags() & Qt.WindowType.WindowCloseButtonHint
+    assert not window.windowFlags() & Qt.WindowType.FramelessWindowHint

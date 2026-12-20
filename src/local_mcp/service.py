@@ -2,13 +2,13 @@ import asyncio
 import hashlib
 import hmac
 import json
-import logging
 import secrets
 import time
 from collections import Counter
 
 from pydantic import TypeAdapter
 
+from .pagination import DiscoveryPages, MetadataPages
 from .tools_api import HTTP, ToolContext
 from .vault import Client, Error, Name, Value
 
@@ -26,10 +26,13 @@ class Service:
         self.counts = Counter()
         self.owner = None
         self.retry = 0
+        self.discovery = DiscoveryPages()
+        self.snapshot = None
 
     def disconnect(self, session):
         if session is self.owner:
             self.owner = None
+            self.snapshot = None
             self.vault.lock()
             for task in self.calls:
                 task.cancel()
@@ -62,14 +65,22 @@ class Service:
                 self.retry = time.monotonic() + 1
                 self.disconnect(session)
                 raise
-            return self.metadata()
+            return dict(status="unlocked", revision=self.vault.state.revision)
         if self.owner is not session or self.vault.state is None:
             raise Error("locked")
         if op == "lock":
             self.disconnect(session)
             return {"status": "locked"}
         if op == "metadata":
-            return self.metadata()
+            cursor = data.get("cursor")
+            if cursor is None:
+                self.snapshot = MetadataPages(self.metadata())
+            if self.snapshot is None:
+                raise Error("invalid_cursor")
+            page = self.snapshot.page(cursor)
+            if page["nextCursor"] is None:
+                self.snapshot = None
+            return page
 
         def change(state):
             if op in ("set", "delete"):
@@ -123,7 +134,8 @@ class Service:
             change,
             (data["current"], data["password"]) if op == "password" else None,
         )
-        result = self.metadata()
+        self.snapshot = None
+        result = dict(status="unlocked", revision=self.vault.state.revision)
         if token:
             result["token"] = token
         return result
@@ -143,18 +155,26 @@ class Service:
             or not hmac.compare_digest(client.digest, digest(token))
         ):
             raise Error("unauthenticated")
+        grants = set(client.grants)
         return cid, {
             k: v
             for k, v in self.registry.items()
-            if k in client.grants and all(n in state.variables for n in v.requires)
+            if k in grants and all(n in state.variables for n in v.requires)
         }
 
-    async def agent(self, uid, op, token, name="", arguments=None):
+    async def agent(
+        self, uid, op, token, name="", arguments=None, *, cursor=None, event=None
+    ):
         cid, allowed = self.authorize(uid, token)
+        if event is not None:
+            event.client = cid
         if op == "list":
-            return [d.schema() for d in allowed.values()]
+            scope = f"{cid}:{self.vault.generation}:{self.vault.state.revision}"
+            return self.discovery.page(scope, allowed, cursor)
         if op != "call" or type(name) is not str or name not in allowed:
             raise Error("unavailable")
+        if event is not None:
+            event.tool = name
         if len(self.calls) >= 16 or self.counts[cid] >= 4:
             raise Error("busy")
         definition = allowed[name]
@@ -170,8 +190,6 @@ class Service:
         task = asyncio.current_task()
         self.calls.add(task)
         self.counts[cid] += 1
-        start = time.monotonic()
-        outcome = "failed"
         try:
             try:
                 async with asyncio.timeout(15):
@@ -179,8 +197,9 @@ class Service:
                     if type(raw) is not definition.output:
                         raise ValueError()
                     value = definition.output.model_validate(
-                        raw.model_dump(), strict=True
-                    ).model_dump(mode="json")
+                        raw, strict=True
+                    ).model_dump(mode="json", warnings="error")
+                    definition.output.model_validate(value, strict=True)
                     encoded = json.dumps(value, allow_nan=False)
                     if len(encoded) > 524288 or leaks(
                         value, [token, *snapshot.variables.values()]
@@ -190,20 +209,10 @@ class Service:
                 raise Error("execution_failed") from None
             if name not in self.authorize(uid, token)[1]:
                 raise Error("unavailable")
-            outcome = "ok"
             return value
         finally:
             self.calls.discard(task)
             self.counts[cid] -= 1
-            logging.info(
-                "request=%s client=%s uid=%d tool=%s ms=%d outcome=%s",
-                secrets.token_hex(8),
-                cid,
-                uid,
-                name,
-                (time.monotonic() - start) * 1000,
-                outcome,
-            )
 
 
 def leaks(value, values):

@@ -3,5 +3,7 @@ Type=Application
 Name=Local MCP
 Comment=Unlock the local tool server and manage agent access
 Exec=/usr/local/bin/local-mcp-ui
+Icon=/opt/local-mcp/local-mcp.svg
+StartupWMClass=local-mcp
 Terminal=false
 Categories=Utility;

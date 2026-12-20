@@ -1,9 +1,7 @@
-from pydantic import BaseModel
-
-from local_mcp.tools_api import ToolContext, tool
+from local_mcp.tools_api import ToolContext, ToolResult, tool
 
 
-class Title(BaseModel):
+class Title(ToolResult):
     title: str
 
 

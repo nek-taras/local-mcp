@@ -35,8 +35,12 @@ ART["tray"] = (
 )
 
 
+def svg(name, size, color="#657086"):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" color="{color}" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{ART[name]}</svg>'
+
+
 def pix(name, size=20, color="#657086"):
-    data = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * 2}" height="{size * 2}" viewBox="0 0 24 24" fill="none" color="{color}" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{ART[name]}</svg>'
+    data = svg(name, size * 2, color)
     image = QPixmap()
     image.loadFromData(data.encode(), "SVG")
     image.setDevicePixelRatio(2)
