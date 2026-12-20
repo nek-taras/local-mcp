@@ -1,5 +1,7 @@
 """Searchable client grants. Filtering never changes the underlying selection."""
 
+from html import escape
+
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
@@ -19,9 +21,10 @@ Check = Qt.CheckState
 
 
 class GrantModel(QAbstractListModel):
-    def __init__(self, names, granted, parent):
+    def __init__(self, names, granted, parent, descriptions):
         super().__init__(parent)
         self.names = sorted(names)
+        self.descriptions = descriptions or {}
         self.selected = set(granted).intersection(self.names)
         self.visible = self.names
 
@@ -32,7 +35,11 @@ class GrantModel(QAbstractListModel):
         if not index.isValid():
             return None
         name = self.visible[index.row()]
-        if role in (Role.DisplayRole, Role.ToolTipRole):
+        if role == Role.ToolTipRole and name in self.descriptions:
+            return (
+                "<qt>" + escape(self.descriptions[name]).replace("\n", "<br>") + "</qt>"
+            )
+        if role == Role.DisplayRole:
             return name
         if role == Role.CheckStateRole:
             return Check.Checked if name in self.selected else Check.Unchecked
@@ -59,7 +66,10 @@ class GrantModel(QAbstractListModel):
             name
             for name in self.names
             if (not selected_only or name in self.selected)
-            and all(word in name for word in words)
+            and all(
+                word in name or word in self.descriptions.get(name, "").casefold()
+                for word in words
+            )
         ]
         self.endResetModel()
 
@@ -82,9 +92,9 @@ class RowToggle(QStyledItemDelegate):
 
 
 class ToolPicker(QWidget):
-    def __init__(self, tools, granted):
+    def __init__(self, tools, granted, descriptions=None):
         super().__init__()
-        self.model = GrantModel(tools, granted, self)
+        self.model = GrantModel(tools, granted, self, descriptions)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(7)
@@ -95,7 +105,7 @@ class ToolPicker(QWidget):
         row.addWidget(self.count)
         layout.addWidget(header)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search tools by name")
+        self.search.setPlaceholderText("Search tools by name or description")
         self.search.setAccessibleName("Search tools")
         self.search.setClearButtonEnabled(True)
         self.search.installEventFilter(self)

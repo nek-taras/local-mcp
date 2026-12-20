@@ -45,6 +45,7 @@ class Service:
             variables=sorted(state.variables),
             agents=sorted(self.agents),
             tools={k: list(v.requires) for k, v in self.registry.items()},
+            descriptions={k: v.description for k, v in self.registry.items()},
             clients={
                 k: v.model_dump(exclude={"digest"}) for k, v in state.clients.items()
             },

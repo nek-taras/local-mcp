@@ -500,6 +500,9 @@ class Window(QMainWindow):
                     if missing
                     else ", ".join(needs) or "No variables required"
                 )
+                description = self.state.get("descriptions", {}).get(name)
+                if description:
+                    detail = f"{description}\n{detail}"
                 yield name, detail, ("Missing" if missing else "Ready"), name
 
     def item(self, title, detail, status, key):
@@ -653,7 +656,11 @@ class Window(QMainWindow):
                 users.addItem(account(uid), uid)
             form.body.addWidget(text("Linux account", "field"))
             form.body.addWidget(users)
-        picker = ToolPicker(self.state["tools"], record.get("grants", []))
+        picker = ToolPicker(
+            self.state["tools"],
+            record.get("grants", []),
+            self.state.get("descriptions"),
+        )
         form.body.addSpacing(6)
         form.body.addWidget(picker, 1)
         form.resize(

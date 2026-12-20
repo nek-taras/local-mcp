@@ -80,6 +80,7 @@ class Metadata(Model):
     variables: list[Name]
     agents: list[Uid]
     tools: dict[ToolName, list[Name]]
+    descriptions: dict[ToolName, str] = Field(default_factory=dict)
     clients: dict[ClientId, ClientInfo]
 
 

@@ -81,6 +81,9 @@ async def test_policy(service, monkeypatch, caplog):
     await s.admin("owner", "set", revision=1, name="ISSUES_KEY", value=key)
     assert key not in str(s.metadata()) and token not in str(s.metadata())
     listing = await s.agent(uid, "list", token)
+    assert (
+        s.metadata()["descriptions"]["get_title"] == listing["tools"][0]["description"]
+    )
     assert "ISSUES_KEY" not in str(listing) and "ctx" not in str(listing)
 
     async def call(**args):

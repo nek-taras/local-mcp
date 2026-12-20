@@ -20,7 +20,7 @@ dev: ## Start the foreground server and desktop UI
 dev-stdio: ## Connect to the development server using LOCAL_MCP_TOKEN
 	@exec $(RUN) local-mcp stdio --dev
 
-tools: ## Validate and list tools from the trusted checkout
+tools: ## Validate bundled tools and optional LOCAL_MCP_TOOLS_DIR
 	@$(RUN) python -m local_mcp.registry
 
 lock: ## Refresh uv.lock after dependency changes
@@ -72,7 +72,8 @@ check-accounts:
 endif
 
 install: check-units ## Install or update with OPERATOR="$(id -un)" AGENTS=agentuser
-	@set -f; sudo scripts/install "$$OPERATOR" $$AGENTS
+	@build/env/bin/python -I -m local_mcp.registry
+	@set -f; sudo scripts/install --tools-dir "$$LOCAL_MCP_TOOLS_DIR" "$$OPERATOR" $$AGENTS
 
 uninstall: ## Remove installed files and units, preserving vault and accounts
 	sudo scripts/uninstall

@@ -1,5 +1,6 @@
 import importlib.util
 import inspect
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -29,10 +30,14 @@ class Definition:
     inputs: type[BaseModel]
     output: type[BaseModel]
 
+    @property
+    def description(self):
+        return inspect.getdoc(self.fn)
+
     def schema(self):
         return dict(
             name=self.fn.__name__,
-            description=inspect.getdoc(self.fn),
+            description=self.description,
             inputSchema=self.inputs.model_json_schema(),
             outputSchema=self.output.model_json_schema(mode="serialization"),
         )
@@ -141,14 +146,32 @@ def trusted(path):
             raise Error("unsafe_path")
 
 
-def discover(folder, *, production=True):
-    if production:
-        trusted(folder)
+def checkout_tools():
+    folder = os.environ.get("LOCAL_MCP_TOOLS_DIR")
+    extra = (Path(folder),) if folder else ()
+    return discover(Path("tools"), *extra, production=False)
+
+
+def modules(folders, production):
+    for folder in folders:
+        if production:
+            trusted(folder)
+        if folder.is_symlink() or not folder.is_dir():
+            raise Error("Expected a tool directory, not a symlink or missing path.")
+        paths = sorted(path for path in folder.iterdir() if path.name.endswith(".py"))
+        if not paths and folder != folders[0]:
+            raise Error("No Python tools found in LOCAL_MCP_TOOLS_DIR.")
+        yield from paths
+
+
+def discover(folder, *extra, production=True):
     registry = {}
-    for path in sorted(folder.glob("*.py")):
+    for path in modules((folder, *extra), production):
         name = path.stem if re.fullmatch(TOOL_NAME, path.stem) else None
         if not name:
             raise RegistrationError("<invalid filename>", "invalid module name")
+        if name in registry:
+            raise RegistrationError(name, "duplicate tool name")
         reason = "unsafe module path"
         try:
             if production:
@@ -183,6 +206,6 @@ def discover(folder, *, production=True):
 
 if __name__ == "__main__":
     try:
-        print(*discover(Path("tools"), production=False), sep="\n")
-    except RegistrationError as exc:
+        print(*checkout_tools(), sep="\n")
+    except (Error, OSError) as exc:
         raise SystemExit(str(exc)) from None

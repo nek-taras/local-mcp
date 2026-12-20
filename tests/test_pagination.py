@@ -18,7 +18,11 @@ USER = os.getuid()
 
 
 def definition(schema, name):
-    return SimpleNamespace(requires=(), schema=lambda: schema | {"name": name})
+    return SimpleNamespace(
+        description=schema["description"],
+        requires=(),
+        schema=lambda: schema | {"name": name},
+    )
 
 
 def test_exact_frame(monkeypatch):
@@ -123,7 +127,8 @@ async def test_large_metadata(tmp_path, monkeypatch):
         # The tool catalog alone exceeds a frame, even before any grants.
         service.registry = dict.fromkeys(names, tool)
         service.registry["large_dependencies"] = SimpleNamespace(
-            requires=tuple(f"KEY_{i:076d}" for i in range(13000))
+            description="Large dependencies",
+            requires=tuple(f"KEY_{i:076d}" for i in range(13000)),
         )
         admin = ipc.Admin(dev=True)
 

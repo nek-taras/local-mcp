@@ -2,7 +2,12 @@
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/.."
-[[ $EUID == 0 && $# -ge 2 ]] || { echo 'Usage: sudo scripts/install OPERATOR AGENT [AGENT ...]' >&2; exit 1; }
+extra=
+if [[ ${1:-} == --tools-dir ]]; then
+    extra=$2
+    shift 2
+fi
+[[ $EUID == 0 && $# -ge 2 ]] || { echo 'Usage: sudo scripts/install [--tools-dir PATH] OPERATOR AGENT [AGENT ...]' >&2; exit 1; }
 [[ -x build/env/bin/local-mcpd && $(readlink -f build/env/bin/python) == $(readlink -f /usr/bin/python3) ]]
 operator=$(id -u -- "$1")
 shift
@@ -32,12 +37,19 @@ for agent in "$@"; do usermod -aG local-mcp-agent -- "$agent"; done
 install -d /etc/local-mcp /opt/local-mcp /etc/xdg/autostart /usr/local/bin /usr/local/share/applications
 stage=$(mktemp -d /opt/local-mcp/release.XXXXXXXX)
 cp -R build/env "$stage/env"
-install -d "$stage/tools"
-for file in tools/*.py; do
-    [[ -f $file && ! -L $file ]]
-    install -m644 "$file" "$stage/tools/"
-done
-chmod -R go-w,a+rX "$stage"
+chmod -R go-w,a+rX "$stage/env"
+install -d -g local-mcp -m750 "$stage/tools"
+copy_tools() {
+    local folder=$1 file
+    [[ -d $folder && ! -L $folder ]]
+    for file in "$folder"/*.py; do
+        [[ -f $file && ! -L $file && ${file##*/} =~ ^[a-z][a-z0-9_]{0,63}\.py$ ]]
+        [[ ! -e $stage/tools/${file##*/} ]] || { echo 'Duplicate tool name.' >&2; exit 1; }
+        install -g local-mcp -m640 -- "$file" "$stage/tools/"
+    done
+}
+copy_tools tools
+if [[ -n $extra ]]; then copy_tools "$extra"; fi
 units=(local-mcp.service local-mcp-agent.socket local-mcp-admin.socket)
 if [[ -f /etc/systemd/system/local-mcp.service ]]; then
     systemctl stop "${units[@]}"
