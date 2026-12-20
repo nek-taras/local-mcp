@@ -1,0 +1,20 @@
+name: local-mcp
+version: '@VERSION@'
+architectures: [@ARCH@]
+base: core24
+summary: Local MCP credential service and desktop manager
+description: |
+  Install the systemd service with local-mcp.setup OPERATOR AGENT.
+  This classic package requires the same Ubuntu release and system Python
+  minor version as the build host. Run local-mcp.uninstall before removal.
+grade: devel
+confinement: classic
+apps:
+  local-mcp:
+    command: packaging/local-mcp
+  ui:
+    command: packaging/local-mcp-ui
+  setup:
+    command: scripts/install
+  uninstall:
+    command: scripts/uninstall
