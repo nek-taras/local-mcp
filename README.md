@@ -296,4 +296,4 @@ The dashboard fetches metadata in chunks after a successful unlock or edit. If r
 
 The vault uses PyNaCl Argon2id and authenticated encryption. The service retains decrypted data in memory while unlocked. Use encrypted swap. Python cannot guarantee complete memory erasure. The design trusts the operator desktop, root, installed tools and dependencies. It cannot contain malicious Python tools or reverse an upstream action already sent.
 
-Before using real credentials, verify boot, login, desktop prompts, separate-account isolation, backups and uninstall on a disposable Ubuntu VM. The local development checklist is in dev-tasks/10-acceptance.md when that directory is available.
+Before using real credentials, verify boot, login, desktop prompts, separate-account isolation, backups and uninstall on a disposable Ubuntu VM. 
