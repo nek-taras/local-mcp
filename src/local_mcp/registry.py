@@ -164,43 +164,62 @@ def modules(folders, production):
         yield from paths
 
 
+def load_module(path, production):
+    reason = "unsafe module path"
+    try:
+        if production:
+            trusted(path)
+        if path.is_symlink() or not path.is_file():
+            raise ValueError()
+        reason = "module import or decoration failed"
+        spec = importlib.util.spec_from_file_location("_local_tool_" + path.stem, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except (Exception, SystemExit):
+        raise RegistrationError(path.stem, reason) from None
+
+
+def validate_tool(module_name, fn):
+    reason = "invalid signature, description or credential declaration"
+    try:
+        result = definition(fn)
+        reason = "invalid input schema"
+        check_schema(result.inputs)
+        reason = "invalid output schema"
+        check_schema(result.output)
+        return result
+    except (Exception, SystemExit):
+        raise RegistrationError(module_name, f"{fn.__name__}: {reason}") from None
+
+
 def discover(folder, *extra, production=True):
     registry = {}
+    module_names = set()
     for path in modules((folder, *extra), production):
-        name = path.stem if re.fullmatch(TOOL_NAME, path.stem) else None
-        if not name:
+        name = path.stem
+        if not re.fullmatch(TOOL_NAME, name):
             raise RegistrationError("<invalid filename>", "invalid module name")
-        if name in registry:
-            raise RegistrationError(name, "duplicate tool name")
-        reason = "unsafe module path"
-        try:
-            if production:
-                trusted(path)
-            if path.is_symlink() or not path.is_file():
-                raise ValueError()
-            reason = "module import or decoration failed"
-            spec = importlib.util.spec_from_file_location("_local_tool_" + name, path)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = module
-            spec.loader.exec_module(module)
-            reason = "expected exactly one decorated function"
-            (fn,) = [
-                v
-                for v in vars(module).values()
-                if inspect.isfunction(v) and hasattr(v, "__tool__")
-            ]
-            reason = "function must be defined here and match the filename"
-            if fn.__module__ != module.__name__ or fn.__name__ != name:
-                raise ValueError()
-            reason = "invalid signature, description or credential declaration"
-            result = definition(fn)
-            reason = "invalid input schema"
-            check_schema(result.inputs)
-            reason = "invalid output schema"
-            check_schema(result.output)
-            registry[name] = result
-        except (Exception, SystemExit):
-            raise RegistrationError(name, reason) from None
+        if name in module_names:
+            raise RegistrationError(name, "duplicate module name")
+        module_names.add(name)
+        module = load_module(path, production)
+        functions = [
+            v
+            for v in vars(module).values()
+            if inspect.isfunction(v) and hasattr(v, "__tool__")
+        ]
+        if not functions:
+            raise RegistrationError(name, "expected at least one decorated function")
+        for fn in functions:
+            if fn.__module__ != module.__name__:
+                raise RegistrationError(name, "function must be defined here")
+            if not re.fullmatch(TOOL_NAME, fn.__name__):
+                raise RegistrationError(name, "invalid tool name")
+            if fn.__name__ in registry:
+                raise RegistrationError(name, f"duplicate tool name: {fn.__name__}")
+            registry[fn.__name__] = validate_tool(name, fn)
     return MappingProxyType(registry)
 
 

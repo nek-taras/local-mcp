@@ -2,9 +2,9 @@
 
 A local agent can call approved Python tools without receiving their upstream API credentials. The agent launches an MCP stdio server. A separate Ubuntu service checks the peer's Linux user ID, client token and tool permissions on each request. It stores credentials in a password-encrypted vault and starts locked.
 
-The included tool counts words and requires no external account. A [credentialed example](tests/fixtures/get_title.py) uses a synthetic upstream in tests. No external integration is enabled by default.
+Local MCP includes `count_words` and six [filesystem tools](#filesystem-tools). File access requires a configured directory and individual client grants. A [credentialed example](tests/fixtures/get_title.py) uses a synthetic upstream in tests. No external integration is enabled by default.
 
-[Install on Ubuntu](#ubuntu-desktop-installation) · [Private tools](#private-tools) · [Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
+[Install on Ubuntu](#ubuntu-desktop-installation) · [Build a Snap](#build-a-snap) · [Private tools](#private-tools) · [Add a tool](#add-a-tool) · [Update a running Ubuntu service](#update-a-running-ubuntu-service) · [Grant and verify access](#grant-and-verify-access)
 
 ## Run locally without installing a service
 
@@ -18,7 +18,7 @@ Without Make, run `uv run --locked --python /usr/bin/python3 local-mcp dev`.
 
 The server runs in the foreground and opens the desktop UI. Set a development password, then use **Clients → Create client** to issue a token for your own account and grant count_words. On desktops with a system tray, closing the window leaves the development server running. Choose **Lock and quit** or press Ctrl+C in the terminal to stop it. The encrypted vault persists in ~/.local-mcp-dev/. Restart to pick up changes in tools/.
 
-Configure your agent to launch the absolute path to this checkout's .venv/bin/local-mcp with arguments `["stdio", "--dev"]`. Provide LOCAL_MCP_TOKEN through the agent's private environment settings. Use the same Linux account and HOME for both processes.
+Open **Clients → Connect agent** and select **Copy JSON** for this checkout’s configuration. Configure your agent to launch the absolute path to this checkout's .venv/bin/local-mcp with arguments `["stdio", "--dev"]`. Provide LOCAL_MCP_TOKEN through the agent's private environment settings. Use the same Linux account and HOME for both processes.
 
 **Use test credentials only.** This mode allows the agent and operator to share a Linux account and loads code directly from your checkout. The installed service keeps its separate account and socket checks.
 
@@ -28,6 +28,7 @@ Run `make` or `make help` for the complete command list. Development targets use
 
 | Command | Purpose |
 | --- | --- |
+| `make snap` | Build a classic installer Snap in `dist/` |
 | `make sync` | Install dependencies from uv.lock |
 | `make tools` | Import and validate bundled and configured private tools |
 | `make check` | Run lint, formatting checks, tool validation and all tests |
@@ -116,9 +117,9 @@ Local MCP starts automatically at desktop login. If you need to reopen it, use t
 ### 4. Unlock the vault and connect the agent
 
 1. Open **Local MCP** from the desktop launcher or wait for its login prompt. Choose a long, unique passphrase. There is no password reset.
-2. Skip this step for `count_words`. Under **Variables**, add or replace the named credentials your tools need. Values are write-only. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
+2. Skip this step for `count_words`. Under **Variables**, add or replace the values your tools need. Input defaults to **Password**. Select **Normal text** to see what you type, for example a folder path. Saved values remain write-only in both modes. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
 3. Under **Clients**, select **Create client**, enter a label, choose the agent account and grant count_words. Save the token immediately. It is shown once. Each client should have its own token.
-4. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
+4. Open **Clients → ⋯ → Connect agent** for the selected client. Select **Copy JSON** to copy the server settings without the token. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
 
 ```json
 {
@@ -156,6 +157,32 @@ make test-installed AGENT=agentuser
 
 Enter your Ubuntu password if sudo asks, then paste the temporary client token at the hidden prompt. The command runs the installed Python interpreter as the agent, checks access to the admin socket and directories, and uses the MCP SDK to launch the installed stdio server. Expect four PASS lines covering permissions, discovery, word count and invalid input. Check `make logs` as the operator for the agent UID and the call outcomes. Delete the temporary client when finished. This test leaves the service running.
 
+## Build a Snap
+
+Run the build as a regular user on the target Ubuntu release and architecture with the [build prerequisites](#1-prepare-ubuntu-desktop). The package includes the locked Python environment, Qt, the CLI, desktop launcher, systemd units and the public modules listed in `scripts/pack_snap.py`. It excludes external tool directories, service configuration and vault data. The target needs the same system Python minor version and desktop libraries as the build host.
+
+```sh
+sudo apt install snapd squashfs-tools
+make snap
+```
+
+This is a local [classic Snap](https://documentation.ubuntu.com/security/security-features/privilege-restriction/snap-confinement/) installer. It has host access and installs the native systemd service under its dedicated account. Only install a build you trust. The `--dangerous` flag allows an unsigned local archive. After [preparing the agent account](#2-create-or-choose-an-agent-account), use the exact filename printed by the build and replace `agentuser` with your agent account.
+
+```sh
+sudo snap install --classic --dangerous ./dist/local-mcp_0.1.0_amd64.snap
+sudo /snap/bin/local-mcp.setup "$(id -un)" agentuser
+systemctl status local-mcp.service
+```
+
+Pass all agent account names to setup. Sign out and back in, then [unlock and connect](#4-unlock-the-vault-and-connect-the-agent). Use `local-mcp.ui` to open the dashboard or `local-mcp stdio` to connect an agent. The native launchers remain available under `/usr/local/bin`.
+
+Setup copies the service to `/opt/local-mcp`. After updating the Snap, rerun setup to deploy the new version. Setup replaces any previous native install and starts the vault locked. Use the [service configuration](#installed-service-directory) for private tools. Before removing the Snap, uninstall the native service explicitly. This preserves the vault, configuration and Linux accounts.
+
+```sh
+sudo /snap/bin/local-mcp.uninstall
+sudo snap remove local-mcp
+```
+
 ## System tray
 
 Closing the dashboard hides it in the tray in both development and installed modes. **Hiding keeps the vault unlocked and agents connected.** Use the Local MCP tray menu to reopen the dashboard, jump to **Variables**, **Clients** or **Tools**, or choose **Lock vault** to stop access without quitting. Choose **Open dashboard** to unlock again.
@@ -165,6 +192,40 @@ The green badge means unlocked, amber means locked or awaiting setup, and red me
 If the desktop has no tray host, closing the development window stops the server. The installed operator window can still be hidden and reopened with the application launcher or `make ui`. If tray support disappears while Local MCP is hidden, the window reopens automatically.
 
 Closing the operator session or restarting the daemon locks the vault. The password dialog appears after desktop login, with no prompt during headless boot. A screen lock alone leaves the session active.
+
+## Filesystem tools
+
+The six Linux tools in [filesystem.py](tools/filesystem.py) come with Local MCP. If you previously loaded them from a private checkout, remove the duplicate module there. Run `unset LOCAL_MCP_TOOLS_DIR` if that folder is now empty. Existing grants follow tool names.
+
+1. Choose an existing, dedicated data directory. Keep it separate from tool code, source repositories, credentials and the vault. Use a directory controlled by the development or service account. Other processes must not be able to move or modify entries during calls.
+2. Under **Variables**, set `FILESYSTEM_ROOT` to the absolute directory path. Select **Normal text** to check the path while typing. Shell variables and `~` do not expand.
+3. Under **Clients → Edit permissions**, grant only the operations each client needs. Refresh the MCP client. All granted clients share the same directory. Changing the variable redirects them all.
+
+For development, create a private directory and copy the printed path into the variable.
+
+```sh
+install -d -m 700 "$HOME/mcp-data"
+realpath "$HOME/mcp-data"
+```
+
+For the installed Ubuntu service, home directories are hidden and most system paths are read-only. After installation, create a dedicated subdirectory and set `FILESYSTEM_ROOT` to `/var/lib/local-mcp/files`. Never select the parent state directory containing the vault.
+
+```sh
+sudo install -d -o local-mcp -g local-mcp -m 700 /var/lib/local-mcp/files
+```
+
+| Tool | Example arguments | What it does |
+| --- | --- | --- |
+| `list_directory` | `{"path":"."}` | List the root or a relative folder. Directory names end with a slash. |
+| `create_directory` | `{"path":"notes"}` | Create one folder in an existing parent. |
+| `create_file` | `{"path":"notes/a.txt","content":"hello"}` | Create a file without overwriting. |
+| `read_file` | `{"path":"notes/a.txt"}` | Return text in `content`. |
+| `update_file` | `{"path":"notes/a.txt","content":"new text"}` | Replace an existing file in full. |
+| `delete_path` | `{"path":"notes/a.txt"}` | Permanently delete a file or an empty folder. |
+
+Pass relative paths without trailing slashes. The tools reject absolute paths, empty components, parent traversal, symlinks and the filesystem root. They use Linux directory descriptors and mount IDs from `/proc/self/fdinfo`. They skip special files and reject multiply linked files. Names beginning with `.mcp-` are reserved for temporary writes.
+
+Reads and new content are limited to 64 KiB of UTF-8. Updates replace the file with a private file owned by the service account. They do not preserve permissions or metadata. Update and delete can affect existing files even when their old contents exceed the read limit or are binary. Listings are limited to 5,000 visible entries and 500,000 encoded bytes. Calls use a nonblocking directory lock. Concurrent calls may fail while another operation is in progress. Check state before retrying a mutation after a timeout.
 
 ## Private tools
 
@@ -188,34 +249,63 @@ For a flat folder, set the variable to that folder directly. The loader combines
 
 Open **Tools** to search and read the docstrings, then grant access under **Clients**. For development, restart after editing files. For Git updates, fetch and review the changes in the private checkout before applying them. Local MCP never fetches updates on startup.
 
-For Ubuntu, keep the variable exported when running [the installer](#ubuntu-desktop-installation) and every subsequent update. The installer validates the combined list as the operator and copies only tool modules into the installed tools directory, readable by root and the service group. The daemon needs no Git credentials or access to your home directory. Restrict access to your original checkout separately.
+### Installed service directory
 
-Each install replaces the full tool set. To remove all external tools, run `unset LOCAL_MCP_TOOLS_DIR` and reinstall or restart development mode. Remove obsolete client grants before reusing tool names.
+The daemon reads `LOCAL_MCP_TOOLS_DIR` from `/etc/local-mcp/config.json` at startup. A missing key or empty string loads only the installed modules. Setup and upgrades preserve this setting. Use an absolute path outside home directories. The folder, files and all parent directories must be root-owned, free of symlinks and protected from group and other writes. The `local-mcp` account needs directory traversal and read access.
+
+For example, copy a reviewed module into a dedicated directory. Replace `my_tools.py` with your module name.
+
+```sh
+sudo install -d -o root -g local-mcp -m 750 /etc/local-mcp/tools
+sudo install -o root -g local-mcp -m 640 "$HOME/private-mcp/tools/my_tools.py" /etc/local-mcp/tools/
+sudoedit /etc/local-mcp/config.json
+```
+
+Set the following key in the existing JSON object. Preserve your actual operator and agent IDs.
+
+```json
+{
+  "operator": 1000,
+  "agents": [1001],
+  "LOCAL_MCP_TOOLS_DIR": "/etc/local-mcp/tools"
+}
+```
+
+Restart with `sudo systemctl restart local-mcp.service` after changing the directory or its modules. The vault locks on restart. Check `systemctl status local-mcp.service`, unlock the dashboard and review **Tools**. A missing or empty configured folder, unsafe path, duplicate module or duplicate tool name prevents startup. Set the key back to `""` to disable the extra directory. Review grants before reusing old tool names.
+
+**Migrating from install-time copies.** An exported shell variable still tells `make install` to copy additional modules into `/opt/local-mcp/tools`. To switch to the persistent directory, run `unset LOCAL_MCP_TOOLS_DIR` and reinstall once to clear old copies before enabling the JSON setting. Keep the variable unset for subsequent installs. Loading the same tools from both locations causes duplicate registrations.
 
 ## Add a tool
 
 Run commands from the project root as the operator. The server discovers Python files once at startup. You do not need to edit a registry or the MCP server.
 
-### 1. Create one file in `tools/`
+### 1. Group related tools in a Python module
 
-Save this example as `tools/count_lines.py`. It works without a credential or network connection.
+Save this example as `tools/text_stats.py`. It works without a credential or network connection.
 
 ```python
 from local_mcp.tools_api import ToolContext, ToolResult, tool
 
 
-class LineCount(ToolResult):
+class Count(ToolResult):
     count: int
 
 
 @tool()
-async def count_lines(ctx: ToolContext, text: str) -> LineCount:
+async def count_lines(ctx: ToolContext, text: str) -> Count:
     """Count lines in a block of text."""
-    return LineCount(count=len(text.splitlines()))
+    return Count(count=len(text.splitlines()))
+
+
+@tool()
+async def count_characters(ctx: ToolContext, text: str) -> Count:
+    """Count characters in a block of text."""
+    return Count(count=len(text))
 ```
 
-- Match the filename and function name exactly. Use a lowercase letter first, then lowercase letters, digits or underscores, up to 64 characters total.
-- Define exactly one decorated async function per file. Put it directly in `tools/`. Keep tests outside this folder. The loader rejects symlinks and tries to register every top-level Python file, including helper files.
+- Define one or more `@tool()` async functions per file. They can share models and undecorated helpers. Each function keeps its own name, description, required variables and client grants. Moving a function between files preserves grants as long as its name stays the same.
+- Use unique module filenames and unique tool names across bundled and external folders. Each filename stem and function name must start with a lowercase letter and contain only lowercase letters, digits and underscores, up to 64 characters. The filename can differ from the tool names.
+- Put modules directly in the tools folder. The loader imports every top-level Python file and rejects symlinks, files without tools and imported decorated functions. Keep tests outside this folder.
 - Start with `ctx: ToolContext`. The server supplies it. Give each public argument a type and no default value. The docstring becomes the description the agent sees.
 - Use `ToolResult` for the return model and nested models. It enables strict validation and forbids extra fields. Return an instance of the declared model. When upgrading existing tools, replace plain `BaseModel` bases with `ToolResult`.
 - Keep all fields required, including nullable fields. Omit aliases, defaults and default factories. Use JSON scalars, lists, string-keyed dictionaries or nested models. Registration checks that validation and serialization publish the same schema. Descriptions and schemas are visible to agents.
@@ -254,7 +344,7 @@ If you use `make dev`, choose **Lock and quit** in the tray or press Ctrl+C in i
 
 **Use `make install` for new, modified or removed tools.** The service loads a copy from `/opt/local-mcp/tools/`. Neither `make restart` nor reopening the UI copies changes from your checkout.
 
-1. Run `make tools` and `make check` in the reviewed checkout on the target machine. Check that the list includes **all** tools you want to keep. Installation replaces the entire installed tool directory.
+1. Run `make tools` and `make check` in the reviewed checkout on the target machine. Check that the list includes **all** tools you want to keep. Installation replaces the entire tool directory under `/opt/local-mcp`. The separate directory configured in `config.json` remains in place.
 2. Use the same operator and **all** agent accounts from the original installation. If you need to check them, run `cat /etc/local-mcp/config.json` and look up each numeric UID with `id -nu UID`. Replace the example names below.
 3. Allow a short interruption. The update stops the daemon and sockets, interrupts running calls and starts the service locked. Wait for important calls to finish. Choose **Lock and quit** in the installed dashboard to close the old UI.
 4. Run the following as the operator. Make builds the release, verifies the systemd units and requests sudo for installation.

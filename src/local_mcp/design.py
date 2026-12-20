@@ -162,6 +162,7 @@ QPushButton#nav:hover,QPushButton#plain:hover {background:#eaedf6;}
 QPushButton#selected {color:#583bce;background:#e9e5ff;}
 QPushButton#plain {padding:6px;}
 QPushButton:focus,QPushButton#nav:focus,QPushButton#plain:focus {border-color:#9987fb;}
+QPlainTextEdit#config {background:#f6f7fc;border:1px solid #dde0eb;border-radius:8px;padding:7px;font-family:"DejaVu Sans Mono";font-size:13px;}
 QLineEdit,QComboBox {background:white;color:#20243a;selection-background-color:#6146df;border:1px solid #dde0eb;padding:10px;border-radius:8px;}
 QLineEdit:focus,QComboBox:focus {border:1px solid #745be9;}
 QComboBox::drop-down {border:none;width:26px;}
@@ -171,6 +172,9 @@ QMenu::item {padding:8px 28px 8px 12px;border-radius:5px;}
 QMenu::item:selected {background:#efedff;color:#5336c8;}
 QMenu::item:disabled {color:#737c92;}
 QMenu::separator {height:1px;background:#e6e8f0;margin:4px 6px;}
+QPushButton#mode {padding:6px 10px;font-size:13px;}
+QPushButton#mode:checked {color:#583bce;background:#e9e5ff;border-color:#b5a8ff;}
+QPushButton#mode:focus {border-color:#6146df;}
 QPushButton#bulk {color:#583bce;background:transparent;border-color:transparent;padding:5px 7px;font-size:13px;}
 QPushButton#bulk:hover,QPushButton#bulk:focus {background:#f0edff;}
 QPushButton#bulk:disabled {color:#8991a6;}

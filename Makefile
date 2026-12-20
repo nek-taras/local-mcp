@@ -5,7 +5,7 @@ SERVICE := local-mcp.service
 UNITS := $(SERVICE) local-mcp-admin.socket local-mcp-agent.socket
 
 .PHONY: help sync dev dev-stdio tools lock test test-ui test-mcp lint format format-check check
-.PHONY: test-installed build check-units install uninstall ui stdio start stop restart status logs follow clean
+.PHONY: test-installed build check-units snap install uninstall ui stdio start stop restart status logs follow clean
 
 help: ## Show available commands
 	@awk '/^##@ / {print "\n" substr($$0, 5)} /^[a-z-]+:.*## / {split($$0, a, "## "); sub(/:.*/, "", a[1]); printf "  make %-15s %s\n", a[1], a[2]}' Makefile
@@ -53,6 +53,9 @@ build: ## Build the release environment using system Python
 
 check-units: build ## Build and verify staged systemd units
 	scripts/check-units
+
+snap: check-units ## Pack the public Ubuntu release as a classic Snap in dist/
+	/usr/bin/python3 -I scripts/pack_snap.py
 
 ifneq ($(filter install,$(MAKECMDGOALS)),)
 ifeq ($(and $(strip $(OPERATOR)),$(strip $(AGENTS))),)

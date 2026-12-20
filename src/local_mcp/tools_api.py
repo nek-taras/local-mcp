@@ -17,7 +17,9 @@ class ToolResult(BaseModel):
 
 def tool(*, requires=(), origin=None):
     def decorate(fn):
-        if hasattr(fn, "__tool__"):
+        # Catch a second definition before Python overwrites the first binding.
+        previous = fn.__globals__.get(fn.__name__)
+        if hasattr(fn, "__tool__") or hasattr(previous, "__tool__"):
             raise ValueError()
         fn.__tool__ = requires, origin
         return fn

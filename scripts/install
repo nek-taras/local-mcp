@@ -9,6 +9,8 @@ if [[ ${1:-} == --tools-dir ]]; then
 fi
 [[ $EUID == 0 && $# -ge 2 ]] || { echo 'Usage: sudo scripts/install [--tools-dir PATH] OPERATOR AGENT [AGENT ...]' >&2; exit 1; }
 [[ -x build/env/bin/local-mcpd && $(readlink -f build/env/bin/python) == $(readlink -f /usr/bin/python3) ]]
+python_version=$(/usr/bin/python3 -I -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}")')
+[[ -d build/env/lib/$python_version ]] || { echo "This release requires a matching system Python version." >&2; exit 1; }
 operator=$(id -u -- "$1")
 shift
 [[ $operator != 0 ]]
@@ -36,6 +38,7 @@ for agent in "$@"; do usermod -aG local-mcp-agent -- "$agent"; done
 
 install -d /etc/local-mcp /opt/local-mcp /etc/xdg/autostart /usr/local/bin /usr/local/share/applications
 stage=$(mktemp -d /opt/local-mcp/release.XXXXXXXX)
+/usr/bin/python3 -I scripts/service_config.py /etc/local-mcp/config.json "$operator" "${agents[@]}" > "$stage/config.json"
 cp -R build/env "$stage/env"
 chmod -R go-w,a+rX "$stage/env"
 install -d -g local-mcp -m750 "$stage/tools"
@@ -44,7 +47,7 @@ copy_tools() {
     [[ -d $folder && ! -L $folder ]]
     for file in "$folder"/*.py; do
         [[ -f $file && ! -L $file && ${file##*/} =~ ^[a-z][a-z0-9_]{0,63}\.py$ ]]
-        [[ ! -e $stage/tools/${file##*/} ]] || { echo 'Duplicate tool name.' >&2; exit 1; }
+        [[ ! -e $stage/tools/${file##*/} ]] || { echo 'Duplicate module filename.' >&2; exit 1; }
         install -g local-mcp -m640 -- "$file" "$stage/tools/"
     done
 }
@@ -59,7 +62,7 @@ for part in env tools; do
     mv "$stage/$part" /opt/local-mcp/
 done
 printf '%s\n' "$operator" > /etc/local-mcp/operator
-printf '{"operator":%s,"agents":[%s]}\n' "$operator" "$(IFS=,; echo "${agents[*]}")" > /etc/local-mcp/config.json
+install -m644 "$stage/config.json" /etc/local-mcp/config.json
 install -m755 packaging/local-mcp packaging/local-mcp-ui /usr/local/bin/
 install -m644 build/local-mcp.svg /opt/local-mcp/
 install -m644 packaging/local-mcp.desktop /usr/local/share/applications/

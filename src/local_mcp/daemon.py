@@ -99,6 +99,18 @@ async def handle(service, admin, reader, writer, operator, counts):
         counts[user] -= 1
 
 
+def service_tools(settings):
+    directory = settings.get("LOCAL_MCP_TOOLS_DIR", "")
+    if directory == "":
+        return discover(Path("/opt/local-mcp/tools"))
+    if not isinstance(directory, str) or "\x00" in directory:
+        raise Error("invalid_tools_directory")
+    extra = Path(directory)
+    if not extra.is_absolute() or ".." in extra.parts or extra == extra.parent:
+        raise Error("invalid_tools_directory")
+    return discover(Path("/opt/local-mcp/tools"), extra)
+
+
 async def run():
     config = Path("/etc/local-mcp/config.json")
     trusted(config)
@@ -114,7 +126,7 @@ async def run():
         raise Error("unsafe_roles")
     service = Service(
         Vault(Path("/var/lib/local-mcp")),
-        discover(Path("/opt/local-mcp/tools")),
+        service_tools(settings),
         agents,
     )
     names = os.environ["LISTEN_FDNAMES"].split(":")
