@@ -27,10 +27,10 @@ def workspace(tmp_path):
     root = tmp_path / "test root"
     root.mkdir()
     state = State(
-        variables={"FILESYSTEM_ROOT": str(root)},
         clients={
             "test": Client(
                 uid=UID,
+                variables={"FILESYSTEM_ROOT": str(root)},
                 grants=sorted(FILESYSTEM_TOOLS),
                 label="test",
                 digest=digest(TOKEN),
@@ -81,7 +81,7 @@ async def test_grants(workspace):
     with pytest.raises(Error, match="unavailable"):
         await call("create_file", "no", content="")
     state.clients["test"].grants = sorted(FILESYSTEM_TOOLS)
-    state.variables.clear()
+    state.clients["test"].variables.clear()
     assert not (await service.agent(UID, "list", TOKEN))["tools"]
 
 
@@ -115,7 +115,7 @@ async def test_boundaries(workspace):
     assert outside.read_text() == "untouched"
     assert await call("list_directory", ".") == {"entries": []}
     for bad in ["/", "relative", str(root / "escape"), str(root / "missing")]:
-        state.variables["FILESYSTEM_ROOT"] = bad
+        state.clients["test"].variables["FILESYSTEM_ROOT"] = bad
         with pytest.raises(Error):
             await call("list_directory", ".")
 

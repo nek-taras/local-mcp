@@ -2,19 +2,22 @@
 
 from html import escape
 
-from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, Qt
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QLineEdit,
     QListView,
+    QScrollArea,
     QStackedWidget,
     QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
 
-from .design import CENTER, box, button, pix, text
+from .design import CENTER, ValueInput, box, button, pix, text
+from .vault import Error
 
 Role = Qt.ItemDataRole
 Check = Qt.CheckState
@@ -92,6 +95,8 @@ class RowToggle(QStyledItemDelegate):
 
 
 class ToolPicker(QWidget):
+    selectionChanged = Signal()
+
     def __init__(self, tools, granted, descriptions=None):
         super().__init__()
         self.model = GrantModel(tools, granted, self, descriptions)
@@ -166,8 +171,10 @@ class ToolPicker(QWidget):
         else:
             self.model.selected.difference_update(self.model.visible)
         self.refresh()
+        self.selectionChanged.emit()
 
     def changed(self, index):
+        self.selectionChanged.emit()
         if self.only.isChecked():
             row = index.row()
             self.refresh()
@@ -204,3 +211,285 @@ class ToolPicker(QWidget):
         self.clear.setText("Clear matches" if filtered else "Clear all")
         self.select.setEnabled(count > checked)
         self.clear.setEnabled(checked > 0)
+
+
+def wrap_identifier(name):
+    # Qt only breaks long identifiers at explicit word boundaries.
+    return "\u200b".join(name[i : i + 24] for i in range(0, len(name), 24))
+
+
+class ValuePreview(QWidget):
+    """Fetch one variable only while the operator is inspecting its row."""
+
+    def __init__(self, name, fetch, *, template_only=False, available=True):
+        super().__init__()
+        self.fetch = fetch
+        self.name = name
+        self.pending = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        header, row = box(True)
+        row.addWidget(text(wrap_identifier(name), "mono", True), 1)
+        self.toggle = button("Show values", self.toggle_values, "bulk")
+        self.toggle.setVisible(available)
+        row.addWidget(self.toggle)
+        layout.addWidget(header)
+        self.details, row = box(True)
+        self.fields = {}
+        for key, label in (
+            ("current", "Current client value"),
+            ("template", "Global template"),
+        ):
+            if template_only and key == "current":
+                continue
+            column, body = box(gap=3)
+            body.addWidget(text(label, "small"))
+            value = QLineEdit()
+            value.setAccessibleName(label + " for " + name)
+            value.setReadOnly(True)
+            value.setObjectName("preview")
+            value.setPlaceholderText("Unset")
+            body.addWidget(value)
+            row.addWidget(column, 1)
+            self.fields[key] = value
+        layout.addWidget(self.details)
+        self.details.hide()
+        self.error = text(
+            "Could not load values. Reopen the client and try again.", "error", True
+        )
+        layout.addWidget(self.error)
+        self.error.hide()
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.clear)
+
+    def toggle_values(self):
+        if self.details.isVisible():
+            self.clear()
+            return
+        self.error.hide()
+        self.toggle.setEnabled(False)
+        self.toggle.setText("Loading…")
+        self.pending = self.fetch(self.name)
+        self.finish()
+
+    def finish(self):
+        if self.pending is None:
+            return
+        if not self.pending.done():
+            QTimer.singleShot(40, self, self.finish)
+            return
+        future, self.pending = self.pending, None
+        self.toggle.setEnabled(True)
+        try:
+            result = future.result()
+        except (Error, OSError, EOFError, ValueError):
+            self.toggle.setText("Show values")
+            self.error.show()
+            return
+        for key, field in self.fields.items():
+            field.setText(result[key] or "")
+            field.setCursorPosition(0)
+        self.details.show()
+        self.toggle.setText("Hide values")
+        self.timer.start(30_000)
+
+    def clear(self):
+        self.pending = None
+        self.timer.stop()
+        self.details.hide()
+        for field in self.fields.values():
+            field.setText("")
+        self.toggle.setEnabled(True)
+        self.toggle.setText("Show values")
+
+    def hideEvent(self, event):
+        self.clear()
+        super().hideEvent(event)
+
+
+class VariableRow(QWidget):
+    changed = Signal()
+
+    def __init__(self, name, *, creating, saved, template, previous, preview):
+        super().__init__()
+        self.setObjectName("panel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 10, 15, 14)
+        layout.setSpacing(7)
+        layout.addWidget(
+            ValuePreview(
+                name, preview, template_only=creating, available=saved or template
+            )
+        )
+        self.usage = text("", "small", True)
+        layout.addWidget(self.usage)
+        self.group = QButtonGroup(self)
+        controls, row = box(True, gap=6)
+        self.options = {}
+        choices = {}
+        if saved:
+            choices["keep"] = "Keep current"
+        if template:
+            choices["copy"] = "Copy global"
+        choices["custom"] = "Custom value"
+        if not creating:
+            choices["unset"] = "Unset"
+        for mode, label in choices.items():
+            option = button(label, self.choose, "mode")
+            option.setCheckable(True)
+            option.setProperty("mode", mode)
+            option.setAccessibleName(f"{label} for {name}")
+            self.group.addButton(option)
+            row.addWidget(option)
+            self.options[mode] = option
+        row.addStretch()
+        self.status = text("", "warning")
+        row.addWidget(self.status)
+        layout.addWidget(controls)
+        self.input = ValueInput(name, "Enter a value for this client")
+        layout.addWidget(self.input)
+        if creating and not template:
+            controls.hide()
+            self.options["custom"].setChecked(True)
+        elif not creating:
+            default = "unset"
+            if saved:
+                default = "keep"
+            elif template and not previous:
+                default = "copy"
+            self.options[default].setChecked(True)
+        self.input.setVisible(self.mode == "custom")
+        self.was_empty = True
+        self.input.edit.textChanged.connect(self.input_changed)
+
+    def input_changed(self, value):
+        if self.was_empty != (not value):
+            self.was_empty = not value
+            self.changed.emit()
+
+    @property
+    def mode(self):
+        selected = self.group.checkedButton()
+        return selected.property("mode") if selected else None
+
+    def choose(self):
+        custom = self.mode == "custom"
+        self.input.setVisible(custom)
+        if custom:
+            self.input.edit.setFocus()
+        self.changed.emit()
+
+    def incomplete(self):
+        return self.mode is None or (
+            self.mode == "custom" and not self.input.edit.text()
+        )
+
+
+class ClientVariables(QScrollArea):
+    progress = Signal(int, int)
+
+    def __init__(self, tools, templates, record, *, creating, preview):
+        super().__init__()
+        self.tools = tools
+        self.creating = creating
+        self.preview = preview
+        self.templates = set(templates)
+        self.saved = set(record.get("variables", []))
+        self.previous = self.required(record.get("grants", []))
+        self.rows = {}
+        panel, self.body = box(pad=6, gap=10)
+        self.body.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.hint = text("", "muted", True)
+        self.body.addWidget(self.hint)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(panel)
+        self.setWidgetResizable(True)
+
+    def required(self, grants):
+        return {name for tool in grants for name in self.tools.get(tool, [])}
+
+    def refresh(self, grants):
+        uses = {}
+        for tool in grants:
+            for name in self.tools[tool]:
+                uses.setdefault(name, []).append(tool)
+        self.names = set(uses)
+        if not self.names:
+            self.hint.setText("No variables required by the selected tools.")
+        elif self.creating:
+            self.hint.setText(
+                "Choose a value for each variable. Global values are copied once."
+            )
+        else:
+            self.hint.setText(
+                "Changes apply only to this client. Unset disables the listed tools."
+            )
+        for name in sorted(self.names - self.rows.keys()):
+            card = VariableRow(
+                name,
+                creating=self.creating,
+                saved=name in self.saved,
+                template=name in self.templates,
+                previous=name in self.previous,
+                preview=self.preview,
+            )
+            self.body.addWidget(card)
+            self.rows[name] = card
+            card.changed.connect(self.summary)
+        for name, card in self.rows.items():
+            card.setVisible(name in self.names)
+            if name in uses:
+                tools = uses[name]
+                label = "Used by " + ", ".join(map(wrap_identifier, tools[:3]))
+                if len(tools) > 3:
+                    label += f" +{len(tools) - 3} more"
+                if name not in self.templates:
+                    label += "  ·  No global template"
+                card.usage.setText(label)
+        self.summary()
+
+    def summary(self):
+        ready = 0
+        for name in self.names:
+            card = self.rows[name]
+            card.status.setVisible(card.incomplete() or card.mode == "unset")
+            if card.incomplete():
+                card.status.setText("Required")
+            else:
+                ready += 1
+                card.status.setText("Disabled" if card.mode == "unset" else "")
+        self.progress.emit(ready, len(self.names))
+
+    def changes(self):
+        updates = {}
+        copies = []
+        for name, card in self.rows.items():
+            if name not in self.names:
+                continue
+            if card.incomplete():
+                target = (
+                    card.input.edit if card.mode == "custom" else card.options["copy"]
+                )
+                self.ensureWidgetVisible(card, 0, 8)
+                target.setFocus()
+                raise ValueError(f"Choose or enter a value for {name}.")
+            if card.mode == "custom":
+                updates[name] = card.input.edit.text()
+            elif card.mode == "copy":
+                copies.append(name)
+            elif card.mode == "unset" and (
+                name in self.saved or name in self.templates
+            ):
+                updates[name] = None
+        result = {}
+        if updates:
+            result["variables"] = updates
+        if copies:
+            result["copy_templates"] = sorted(copies)
+        return result
+
+    def clear(self):
+        for card in self.rows.values():
+            card.input.edit.setText("")

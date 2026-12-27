@@ -30,7 +30,13 @@ async def dispatch(service, admin, reader, writer, event, message):
         if not work.done() or work.cancelled():
             raise Error("cancelled")
         result = work.result()
-        event.committed = admin and op not in ("metadata", "status", "unlock", "lock")
+        event.committed = admin and op not in (
+            "metadata",
+            "preview_variable",
+            "status",
+            "unlock",
+            "lock",
+        )
         return frame(success(event.request_id, op, result))
     finally:
         closed.cancel()

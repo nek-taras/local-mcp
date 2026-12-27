@@ -98,6 +98,37 @@ def field(layout, title, *, secret=False, hint=""):
     return edit
 
 
+class ValueInput(QWidget):
+    def __init__(self, name, hint):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.edit = QLineEdit()
+        self.edit.setAccessibleName(name)
+        self.edit.setPlaceholderText(hint)
+        self.edit.setMaxLength(16384)
+        row.addWidget(self.edit, 1)
+        self.toggle = button("Show", self.toggle_visibility, "mode")
+        row.addWidget(self.toggle)
+        self.mask()
+
+    def mask(self):
+        self.edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.toggle.setText("Show")
+
+    def toggle_visibility(self):
+        if self.edit.echoMode() == QLineEdit.EchoMode.Password:
+            self.edit.setEchoMode(QLineEdit.EchoMode.Normal)
+            self.toggle.setText("Hide")
+        else:
+            self.mask()
+        self.edit.setFocus()
+
+    def hideEvent(self, event):
+        self.mask()
+        super().hideEvent(event)
+
+
 class Form(QDialog):
     def __init__(self, parent, title, description=""):
         super().__init__(parent)
@@ -123,6 +154,7 @@ class Form(QDialog):
         submit.setDefault(not danger)
         row.addWidget(submit)
         self.body.addLayout(row)
+        return submit
 
     def error(self, message):
         self.note.setText(message)
@@ -178,6 +210,12 @@ QPushButton#mode:focus {border-color:#6146df;}
 QPushButton#bulk {color:#583bce;background:transparent;border-color:transparent;padding:5px 7px;font-size:13px;}
 QPushButton#bulk:hover,QPushButton#bulk:focus {background:#f0edff;}
 QPushButton#bulk:disabled {color:#8991a6;}
+QTabWidget::pane {border:0;border-top:1px solid #e5e7ef;top:-1px;}
+QTabBar::tab {color:#626980;background:white;padding:10px 16px;border-bottom:2px solid transparent;font-weight:600;}
+QTabBar::tab:selected {color:#583bce;border-color:#6146df;}
+QTabBar::tab:hover {background:#f6f5ff;}
+QLineEdit#preview {background:#f6f7fc;border:0;padding:8px;font-family:"DejaVu Sans Mono";font-size:13px;}
+QPushButton#mode:checked {font-weight:700;}
 QListView {background:white;border:0;outline:0;}
 QListView::item {height:35px;padding-left:8px;border-radius:6px;}
 QListView::item:hover,QListView::item:focus {background:#f0edff;}

@@ -35,7 +35,22 @@ class SetVariable(Delete):
     value: Value
 
 
-class Create(Edit):
+class PreviewVariable(Edit):
+    name: Name
+    id: ClientId | None = None
+
+
+class VariablePreview(Model):
+    current: Value | None = Field(repr=False)
+    template: Value | None = Field(repr=False)
+
+
+class VariableChanges(Model):
+    variables: dict[Name, Value | None] = Field(default_factory=dict)
+    copy_templates: list[Name] = Field(default_factory=list)
+
+
+class Create(Edit, VariableChanges):
     label: Label
     uid: Uid
     grants: list[ToolName]
@@ -45,7 +60,7 @@ class ClientEdit(Edit):
     id: ClientId
 
 
-class Grants(ClientEdit):
+class Grants(ClientEdit, VariableChanges):
     grants: list[ToolName]
 
 
@@ -72,6 +87,7 @@ class ClientInfo(Model):
     grants: list[ToolName]
     created: int
     revoked: bool
+    variables: list[Name]
 
 
 class Metadata(Model):
@@ -127,6 +143,7 @@ ADMIN = {
     "initialize": (Credentials, Ack),
     "unlock": (Credentials, Ack),
     "metadata": (Page, MetadataPage),
+    "preview_variable": (PreviewVariable, VariablePreview),
     "password": (ChangePassword, Ack),
     "set": (SetVariable, Ack),
     "delete": (Delete, Ack),

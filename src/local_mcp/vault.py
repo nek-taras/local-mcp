@@ -36,6 +36,7 @@ class Client(Model):
     digest: str = Field(pattern="^[0-9a-f]{64}$", repr=False)
     created: int
     revoked: bool = False
+    variables: dict[Name, Value] = Field(default_factory=dict, repr=False)
 
 
 class State(Model):

@@ -291,3 +291,50 @@ async def test_swapped_systemd_endpoints(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon.socket, "socket", lambda fileno: WrongSocket())
     with pytest.raises(Error, match="invalid_sockets"):
         await daemon.run()
+
+
+async def test_variable_preview_is_private_to_unlocked_operator(server, caplog):
+    admin = ipc.Admin(dev=True)
+    caplog.set_level(logging.INFO)
+
+    async def send(op, **params):
+        return await asyncio.to_thread(admin.send, op, **params)
+
+    try:
+        await send("initialize", password="synthetic")
+        await send("set", revision=0, name="FILESYSTEM_ROOT", value="/template-secret")
+        created = await send(
+            "create",
+            revision=1,
+            uid=USER,
+            label="test",
+            grants=["list_directory"],
+            variables={"FILESYSTEM_ROOT": "/client-secret"},
+        )
+        assert "-secret" not in str(created)
+        cid = next(iter(created["clients"]))
+        params = dict(name="FILESYSTEM_ROOT", revision=2)
+        assert await send("preview_variable", **params) == dict(
+            current=None, template="/template-secret"
+        )
+        assert await send("preview_variable", id=cid, **params) == dict(
+            current="/client-secret", template="/template-secret"
+        )
+        assert server.vault.state.revision == 2
+        assert "-secret" not in caplog.text
+        assert any(
+            "op=preview_variable" in line and "committed=0" in line
+            for line in caplog.messages
+        )
+        with pytest.raises(Error, match="conflict"):
+            await send("preview_variable", revision=1, name="FILESYSTEM_ROOT", id=cid)
+        raw = ipc.frame(
+            dict(version=protocol.VERSION, op="preview_variable", id=cid, **params)
+        )
+        for role, error in (("agent", "invalid_operation"), ("admin", "locked")):
+            assert (await exchange(role, raw))["error"] == error
+        await send("lock")
+        with pytest.raises(Error, match="locked"):
+            await send("preview_variable", id=cid, **params)
+    finally:
+        admin.close()
