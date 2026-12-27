@@ -117,7 +117,7 @@ Local MCP starts automatically at desktop login. If you need to reopen it, use t
 ### 4. Unlock the vault and connect the agent
 
 1. Open **Local MCP** from the desktop launcher or wait for its login prompt. Choose a long, unique passphrase. There is no password reset.
-2. Skip this step for `count_words`. Under **Variables**, add or replace the values your tools need. Input defaults to **Password**. Select **Normal text** to see what you type, for example a folder path. Saved values remain write-only in both modes. The service injects only the declared names into each tool's context. Missing values disable the corresponding tools.
+2. Skip this step for `count_words`. Optionally add global templates under **Variables** for values you want to reuse. Input is masked by default. Select **Show** to see what you type, for example a folder path. Saved values are hidden by default. The service injects only the declared names into each tool's context. Missing client values disable the corresponding tools for that client.
 3. Under **Clients**, select **Create client**, enter a label, choose the agent account and grant count_words. Save the token immediately. It is shown once. Each client should have its own token.
 4. Open **Clients → ⋯ → Connect agent** for the selected client. Select **Copy JSON** to copy the server settings without the token. Configure the agent's private secret input to set LOCAL_MCP_TOKEN for its MCP child. Run the agent under the selected agent account. A typical stdio configuration, with the token supplied separately by the launcher, is shown below.
 
@@ -193,13 +193,28 @@ If the desktop has no tray host, closing the development window stops the server
 
 Closing the operator session or restarting the daemon locks the vault. The password dialog appears after desktop login, with no prompt during headless boot. A screen lock alone leaves the session active.
 
+## Client variables
+
+In **Clients → Create client**, select tools and choose **Review variables**. The **Client variables** tab shows how many variables are complete and which tools use each one. For an existing client, open **Clients → ⋯ → Edit variables** or switch to that tab in **Edit permissions**. Tools that require the same name share one value within that client. When creating a client, explicitly choose **Copy global** or **Custom value** for every required name. If no template exists, enter a custom value.
+
+Select **Show values** next to a variable to compare the saved client value with the global template before copying. You can also preview the template during creation or before replacing it under **Variables**. This requires the unlocked operator session. The preview closes after 30 seconds, when you switch tabs or when you select **Hide values**. Viewing a value leaves your selection unchanged.
+
+- **Copy global** copies the template when you save. When editing permissions, newly required names with a template default to this choice.
+- **Custom value** sets a private value for this client, even without a template.
+- **Keep current** preserves a saved value without revealing it.
+- **Unset** is available when editing an existing client. It disables the tools that depend on this variable for this client. Removing the last grant that uses a name also removes its client value.
+
+Editing or deleting a template leaves existing clients unchanged. To rotate a credential, update each affected client and retire the old credential with its provider. To apply an updated template, select **Copy global** again and save. Refresh the agent's tool list after changing availability.
+
+On upgrade, existing clients receive copies of the current global values required by their granted tools present at unlock. The next vault edit persists those copies. Keep the service and UI on the same version. Older releases cannot open a vault saved with client variables.
+
 ## Filesystem tools
 
 The six Linux tools in [filesystem.py](tools/filesystem.py) come with Local MCP. If you previously loaded them from a private checkout, remove the duplicate module there. Run `unset LOCAL_MCP_TOOLS_DIR` if that folder is now empty. Existing grants follow tool names.
 
 1. Choose an existing, dedicated data directory. Keep it separate from tool code, source repositories, credentials and the vault. Use a directory controlled by the development or service account. Other processes must not be able to move or modify entries during calls.
-2. Under **Variables**, set `FILESYSTEM_ROOT` to the absolute directory path. Select **Normal text** to check the path while typing. Shell variables and `~` do not expand.
-3. Under **Clients → Edit permissions**, grant only the operations each client needs. Refresh the MCP client. All granted clients share the same directory. Changing the variable redirects them all.
+2. Under **Variables**, set `FILESYSTEM_ROOT` to the absolute directory path. Select **Show** to check the path while typing. Shell variables and `~` do not expand.
+3. Under **Clients → Edit permissions**, grant only the operations each client needs. Under **Client variables**, copy the template or choose **Custom value** and enter a different absolute path for each client. Save and refresh the MCP client. Clients with the same path share the same files.
 
 For development, create a private directory and copy the printed path into the variable.
 
@@ -361,11 +376,11 @@ For multiple agent accounts, use `make install OPERATOR="$(id -un)" AGENTS="agen
 
 ## Grant and verify access
 
-1. Unlock the correct vault. Open **Tools** and find the new tool. If it shows **Missing**, open **Variables**, set each required value and check that the tool becomes **Ready**. Variable changes take effect without a restart.
-2. Open **Clients → ⋯ → Edit permissions** for the intended client. Search for the tool, check it and click **Save permissions**. Repeat only for clients that need access. An existing client can keep its token.
+1. Unlock the correct vault. Open **Tools** and find the new tool. **Ready** and **Missing** show global template coverage. You can also supply values directly for the client.
+2. Open **Clients → ⋯ → Edit permissions** for the intended client. Search for the tool, check it, review **Client variables** and click **Save permissions**. Repeat only for clients that need access. An existing client can keep its token.
 3. Refresh the agent’s MCP tool list or reconnect its MCP client. For the example, call `count_lines` with `{"text":"first\nsecond"}`. Expect `{"count":2}`.
 
-If the tool appears in `make tools` but is absent from **Tools**, check which instance you opened and whether it was updated. For an installed service, inspect `make status` and `make logs`. If startup fails after an update, restore the last working checkout, including its lockfile, and rerun the same install command. If the dashboard shows **Ready** but the agent cannot see the tool, check the client token, Linux account and grants.
+If the tool appears in `make tools` but is absent from **Tools**, check which instance you opened and whether it was updated. For an installed service, inspect `make status` and `make logs`. If startup fails after an update, restore the last working checkout, including its lockfile, and rerun the same install command. If the dashboard shows **Ready** but the agent cannot see the tool, check the client token, Linux account, grants and client variables.
 
 ### Large tool lists
 

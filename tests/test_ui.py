@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QLineEdit, QPlainTextEdit, QPushButton
 
-from local_mcp.permissions import ToolPicker
+from local_mcp.permissions import ClientVariables, ToolPicker
 from local_mcp.ui import Window, application
 from local_mcp.vault import Error
 
@@ -84,17 +84,21 @@ def test_variable_input_modes(desktop, name):
     def fill():
         form = app.activeModalWidget()
         try:
-            key, value = form.findChildren(QLineEdit)
+            value = next(
+                e
+                for e in form.findChildren(QLineEdit)
+                if e.accessibleName() == "Global value"
+            )
             if name is None:
-                key.setText("FILESYSTEM_ROOT")
+                form.findChild(QLineEdit).setText("FILESYSTEM_ROOT")
             assert value.echoMode() == QLineEdit.EchoMode.Password
             assert not value.text()
             value.setText(path)
-            click(form, "Normal text")
+            click(form, "Show")
             assert value.displayText() == path
-            click(form, "Password")
+            click(form, "Hide")
             assert value.displayText() != path and value.text() == path
-            click(form, "Normal text")
+            click(form, "Show")
             click(form, "Save variable")
         finally:
             if form.isVisible():
@@ -134,6 +138,7 @@ def test_filter_and_navigation(desktop):
 def test_create_client(desktop):
     app, window = desktop
     dashboard(window)
+    window.state["tools"]["one"].append("TEST_KEY")
     calls = []
     window.send = lambda op, **values: calls.append((op, values))
 
@@ -147,11 +152,36 @@ def test_create_client(desktop):
             Qt.ItemDataRole.ToolTipRole
         )
         click_tool(picker, 0)
+        click(form, "Review variables")
+        variables = form.findChild(ClientVariables)
+        assert variables.isVisible()
+        missing = variables.rows["MISSING_KEY"]
+        assert missing.input.isVisible()
+        assert set(missing.options) == {"custom"}
+        click(form, "Create client")
+        assert form.isVisible()
+        missing.input.edit.setText("custom")
+        click(form, "Create client")
+        assert form.isVisible()
+        template = variables.rows["TEST_KEY"]
+        assert template.mode is None
+        click(template, "Copy global")
         click(form, "Create client")
 
     QTimer.singleShot(0, fill)
     window.client_form()
-    assert calls == [("create", {"label": "example", "uid": 1000, "grants": ["one"]})]
+    assert calls == [
+        (
+            "create",
+            {
+                "label": "example",
+                "uid": 1000,
+                "grants": ["one"],
+                "variables": {"MISSING_KEY": "custom"},
+                "copy_templates": ["TEST_KEY"],
+            },
+        )
+    ]
 
 
 def test_status_and_unlock_worker(monkeypatch):
@@ -455,3 +485,165 @@ def test_connect_agent(desktop, monkeypatch, dev):
             }
         }
     }
+
+
+@pytest.mark.parametrize("editing", [True, False])
+def test_client_variable_selection(desktop, editing):
+    from PySide6.QtWidgets import QTabWidget
+
+    app, window = desktop
+    dashboard(window)
+    window.state["tools"] = {"one": ["TEST_KEY"], "two": ["TEST_KEY"]}
+    if editing:
+        window.state["clients"]["abc"] = {
+            "label": "demo",
+            "grants": ["one"],
+            "variables": ["TEST_KEY"],
+        }
+    calls = []
+    window.send = lambda op, **values: calls.append((op, values))
+
+    def fill():
+        form = app.activeModalWidget()
+        if not editing:
+            form.findChild(QLineEdit).setText("demo")
+        picker = form.findChild(ToolPicker)
+        picker.bulk(True)
+        tabs = form.findChild(QTabWidget)
+        tabs.setCurrentIndex(1)
+        variables = form.findChild(ClientVariables)
+        assert list(variables.rows) == ["TEST_KEY"]
+        card = variables.rows["TEST_KEY"]
+        assert card.mode == ("keep" if editing else None)
+        assert "one, two" in card.usage.text()
+        edit = card.input.edit
+        assert not edit.text()
+        click(card, "Custom value")
+        assert edit.echoMode() == QLineEdit.EchoMode.Password
+        edit.setText("custom-secret")
+        if not editing:
+            assert "1/1" in tabs.tabText(1)
+        click(card, "Show")
+        assert edit.displayText() == "custom-secret"
+        tabs.setCurrentIndex(0)
+        tabs.setCurrentIndex(1)
+        assert edit.echoMode() == QLineEdit.EchoMode.Password
+        assert edit.text() == "custom-secret"
+        click(form, "Save permissions" if editing else "Create client")
+
+    QTimer.singleShot(0, fill)
+    window.client_form("abc" if editing else None)
+    assert calls[0][1]["variables"] == {"TEST_KEY": "custom-secret"}
+
+
+@pytest.mark.parametrize("creating", [False, True])
+def test_preview_values_on_demand(desktop, creating):
+    from concurrent.futures import Future
+
+    from PySide6.QtWidgets import QTabWidget
+
+    from local_mcp.permissions import ValuePreview
+
+    app, window = desktop
+    calls = []
+
+    def fetch(name):
+        calls.append(name)
+        result = Future()
+        result.set_result(dict(current="client-secret", template="global-secret"))
+        return result
+
+    tabs = QTabWidget(window)
+    record = {} if creating else {"variables": ["KEY"], "grants": ["one"]}
+    panel = ClientVariables(
+        {"one": ["KEY"]}, ["KEY"], record, creating=creating, preview=fetch
+    )
+    panel.refresh(["one"])
+    tabs.addTab(panel, "Variables")
+    tabs.addTab(QLabel("Tools"), "Tools")
+    tabs.resize(510, 350)
+    tabs.show()
+    app.processEvents()
+    preview = panel.findChild(ValuePreview)
+    assert not calls and not preview.details.isVisible()
+    click(preview, "Show values")
+    assert calls == ["KEY"]
+    assert preview.details.isVisible()
+    assert preview.fields["template"].text() == "global-secret"
+    if creating:
+        assert "current" not in preview.fields
+        assert panel.rows["KEY"].mode is None
+    else:
+        assert preview.fields["current"].text() == "client-secret"
+        assert panel.changes() == {}
+    assert all(field.isReadOnly() for field in preview.fields.values())
+    click(preview, "Hide values")
+    assert all(not field.text() for field in preview.fields.values())
+    click(preview, "Show values")
+    preview.timer.timeout.emit()
+    assert not preview.details.isVisible()
+    click(preview, "Show values")
+    tabs.setCurrentIndex(1)
+    assert all(not field.text() for field in preview.fields.values())
+
+
+def test_edit_variables_directly(desktop):
+    app, window = desktop
+    dashboard(window)
+    window.state["tools"] = {"read": ["TEST_KEY"], "write": ["TEST_KEY"]}
+    window.state["clients"]["abc"] = {
+        "label": "Demo",
+        "grants": ["read", "write"],
+        "variables": ["TEST_KEY"],
+    }
+    calls = []
+    window.send = lambda op, **values: calls.append((op, values))
+
+    def edit():
+        form = app.activeModalWidget()
+        try:
+            panel = form.findChild(ClientVariables)
+            assert panel.isVisible()
+            card = panel.rows["TEST_KEY"]
+            click(card, "Custom value")
+            card.input.edit.setText("discarded")
+            click(card, "Unset")
+            assert panel.changes() == {"variables": {"TEST_KEY": None}}
+            click(card, "Keep current")
+            assert panel.changes() == {}
+            click(card, "Copy global")
+            click(form, "Save permissions")
+        finally:
+            if form.isVisible():
+                form.reject()
+
+    QTimer.singleShot(0, edit)
+    window.client_form("abc", show_variables=True)
+    assert calls == [
+        (
+            "grants",
+            {"id": "abc", "grants": ["read", "write"], "copy_templates": ["TEST_KEY"]},
+        )
+    ]
+
+
+def test_long_variable_fits_narrow_dialog(desktop):
+    app, window = desktop
+    name = "A" * 96
+    tool = "a" * 64
+    panel = ClientVariables(
+        {tool: [name]},
+        [name],
+        {"variables": [name], "grants": [tool]},
+        creating=False,
+        preview=None,
+    )
+    panel.resize(520, 300)
+    panel.show()
+    panel.refresh([tool])
+    card = panel.rows[name]
+    click(card, "Custom value")
+    app.processEvents()
+    assert panel.widget().width() <= panel.viewport().width()
+    assert card.input.isVisible()
+    panel.close()

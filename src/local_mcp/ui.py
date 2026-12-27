@@ -13,13 +13,13 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QComboBox,
     QLineEdit,
     QMainWindow,
     QMenu,
     QPlainTextEdit,
     QScrollArea,
+    QTabWidget,
     QWidget,
 )
 
@@ -28,6 +28,7 @@ from .design import (
     CENTER,
     STYLE,
     Form,
+    ValueInput,
     box,
     button,
     field,
@@ -36,18 +37,26 @@ from .design import (
     text,
 )
 from .ipc import Admin, dev_root
-from .permissions import ToolPicker
+from .permissions import ClientVariables, ToolPicker, ValuePreview
 from .tray import Tray
 from .vault import Error
 
 PAGES = {
-    "Variables": ("key", "Manage the values your tools use.", "Add variable"),
+    "Variables": (
+        "key",
+        "Global templates for clients. Changes leave client copies intact.",
+        "Add variable",
+    ),
     "Clients": (
         "clients",
         "Control which tools each local agent can use.",
         "Create client",
     ),
-    "Tools": ("tools", "Check tool availability and required variables.", None),
+    "Tools": (
+        "tools",
+        "Ready and Missing reflect global templates. Client values can differ.",
+        None,
+    ),
 }
 
 
@@ -445,7 +454,7 @@ class Window(QMainWindow):
         title, body = {
             "Variables": (
                 "No variables yet",
-                "Add a credential for your tools. Saved values stay hidden.",
+                "Add a global template for your clients. Values are hidden by default.",
             ),
             "Clients": (
                 "No clients yet",
@@ -550,7 +559,7 @@ class Window(QMainWindow):
                 def delete():
                     if self.confirm(
                         "Delete variable?",
-                        f"{key} will be removed. Dependent tools will be disabled. {detail}.",
+                        f"{key} will be removed from global templates. Existing client copies will stay in place.",
                         "Delete",
                     ):
                         self.send("delete", name=key)
@@ -560,6 +569,9 @@ class Window(QMainWindow):
             if status != "Revoked":
                 menu.addAction("Connect agent", lambda: self.connect_agent(key))
                 menu.addAction("Edit permissions", lambda: self.client_form(key))
+                menu.addAction(
+                    "Edit variables", lambda: self.client_form(key, show_variables=True)
+                )
 
                 def change(op):
                     if self.confirm(
@@ -577,7 +589,7 @@ class Window(QMainWindow):
             def delete_client():
                 if self.confirm(
                     "Delete client?",
-                    f"Remove {title} ({key[:8]}) and its permissions permanently? "
+                    f"Remove {title} ({key[:8]}) and its permissions and saved values permanently? "
                     "Its token will no longer work. Other clients and variables are unaffected.",
                     "Delete client",
                 ):
@@ -613,40 +625,49 @@ class Window(QMainWindow):
             edit.clear()
         form.deleteLater()
 
+    def variable_preview(self, cid=None):
+        revision = self.state["revision"]
+
+        def preview(name):
+            return self.worker.submit(
+                self.client.send,
+                "preview_variable",
+                revision=revision,
+                id=cid,
+                name=name,
+            )
+
+        return preview
+
     def variable(self, name=None):
+        replacing = name in self.state["variables"]
+        title = "Set variable" if name else "Add variable"
         form = Form(
             self,
-            "Set variable" if name else "Add variable",
-            "You can replace the value later. Saved values cannot be viewed.",
+            "Replace global value" if replacing else title,
+            "Clients can copy this template. Existing client values stay unchanged.",
         )
-        key = field(form.body, "Variable name", hint="API_KEY")
-        key.setMaxLength(96)
-        if name:
-            key.setText(name)
-            key.setReadOnly(True)
-        mode, row = box(True, gap=4)
-        row.addWidget(text("Input mode", "field"))
-        row.addStretch()
-        group = QButtonGroup(form)
-        password = button(
-            "Password", lambda: value.setEchoMode(QLineEdit.EchoMode.Password), "mode"
+        form.setMinimumWidth(510)
+        if replacing:
+            form.body.addWidget(
+                ValuePreview(name, self.variable_preview(), template_only=True)
+            )
+        elif name:
+            form.body.addWidget(text(name, "mono", True))
+        else:
+            key = field(form.body, "Variable name", hint="API_KEY")
+            key.setMaxLength(96)
+        form.body.addWidget(
+            text("New global value" if replacing else "Global value", "field")
         )
-        normal = button(
-            "Normal text", lambda: value.setEchoMode(QLineEdit.EchoMode.Normal), "mode"
-        )
-        for option in (password, normal):
-            option.setCheckable(True)
-            group.addButton(option)
-            row.addWidget(option)
-        password.setChecked(True)
-        form.body.addWidget(mode)
-        value = field(form.body, "Value", secret=True)
-        value.setMaxLength(16384)
+        entry = ValueInput("Global value", "Enter a template value")
+        form.body.addWidget(entry)
+        value = entry.edit
         if name:
             value.setFocus()
 
         def save():
-            if not re.fullmatch("[A-Z_][A-Z0-9_]*", key.text()):
+            if not name and not re.fullmatch("[A-Z_][A-Z0-9_]*", key.text()):
                 form.error(
                     "Use uppercase letters, digits and underscores. Start with a letter or underscore."
                 )
@@ -659,57 +680,107 @@ class Window(QMainWindow):
 
         form.actions("Save variable", save)
         if form.exec():
-            self.send("set", name=key.text(), value=value.text())
+            self.send("set", name=name or key.text(), value=value.text())
         value.clear()
         form.deleteLater()
 
-    def client_form(self, cid=None):
+    def client_form(self, cid=None, *, show_variables=False):
         record = self.state["clients"].get(cid, {})
         form = Form(
             self,
             "Edit permissions" if cid else "Create client",
             record.get("label", "Grant this client access to selected tools."),
         )
+        setup, column = box(gap=9)
         if not cid:
-            label = field(form.body, "Client name", hint="Local agent")
+            identity, fields = box(True)
+            name_box, names = box(gap=5)
+            label = field(names, "Client name", hint="Local agent")
+            fields.addWidget(name_box, 1)
+            user_box, accounts = box(gap=5)
+            fields.addWidget(user_box, 1)
+            column.addWidget(identity)
             label.setMaxLength(80)
             users = QComboBox()
             for uid in self.state["agents"]:
                 users.addItem(account(uid), uid)
-            form.body.addWidget(text("Linux account", "field"))
-            form.body.addWidget(users)
+            accounts.addWidget(text("Linux account", "field"))
+            accounts.addWidget(users)
         picker = ToolPicker(
             self.state["tools"],
             record.get("grants", []),
             self.state.get("descriptions"),
         )
         form.body.addSpacing(6)
-        form.body.addWidget(picker, 1)
-        form.resize(
-            550,
-            min(
-                690 if not cid else 530, self.screen().availableGeometry().height() - 80
-            ),
+        tabs = QTabWidget()
+        column.addWidget(picker, 1)
+        tabs.addTab(setup, "Tools" if cid else "Client && tools")
+        variables = ClientVariables(
+            self.state["tools"],
+            self.state["variables"],
+            record,
+            creating=cid is None,
+            preview=self.variable_preview(cid),
         )
+        tabs.addTab(variables, "Client variables")
+        form.body.addWidget(tabs, 1)
+
+        form.setMinimumWidth(590)
+        form.resize(680, min(720, self.screen().availableGeometry().height() - 60))
+        changes = {}
+        action = "Save permissions" if cid else "Create client"
 
         def save():
             if not cid and not label.text().strip():
+                tabs.setCurrentIndex(0)
+                label.setFocus()
                 form.error("Enter a client name.")
+                return
+            if not cid and variables.names and tabs.currentIndex() == 0:
+                tabs.setCurrentIndex(1)
+                return
+            try:
+                changes.update(variables.changes())
+            except ValueError as exc:
+                tabs.setCurrentIndex(1)
+                form.error(str(exc))
             else:
                 form.accept()
 
-        form.actions("Save permissions" if cid else "Create client", save)
+        submit = form.actions(action, save)
+        submit.setMinimumWidth(
+            submit.fontMetrics().horizontalAdvance("Review variables") + 40
+        )
+
+        def update_action():
+            form.note.hide()
+            review = not cid and variables.names and tabs.currentIndex() == 0
+            submit.setText("Review variables" if review else action)
+
+        def progress(ready, total):
+            count = f"{ready}/{total}" if not cid else str(total)
+            tabs.setTabText(1, f"Client variables ({count})")
+            update_action()
+
+        variables.progress.connect(progress)
+        tabs.currentChanged.connect(update_action)
+        picker.selectionChanged.connect(lambda: variables.refresh(picker.grants()))
+        variables.refresh(picker.grants())
+        if show_variables:
+            tabs.setCurrentIndex(1)
         if form.exec():
             grants = picker.grants()
             if cid:
-                self.send("grants", id=cid, grants=grants)
+                self.send("grants", id=cid, grants=grants, **changes)
             else:
                 self.send(
                     "create",
                     label=label.text().strip(),
                     uid=users.currentData(),
                     grants=grants,
+                    **changes,
                 )
+        variables.clear()
         form.deleteLater()
 
     def connect_agent(self, cid=None):

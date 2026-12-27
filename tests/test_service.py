@@ -64,7 +64,7 @@ async def service(tmp_path):
 
 async def provision(s):
     result = await s.admin(
-        "owner", "create", revision=0, label="sample", uid=uid, grants=["get_title"]
+        "owner", "create", revision=0, label="sample", uid=uid, grants=[]
     )
     return result["token"], next(iter(s.metadata()["clients"]))
 
@@ -78,7 +78,14 @@ async def test_policy(service, monkeypatch, caplog):
             await s.agent(user, "list", t)
     with pytest.raises(Error):
         await s.admin("other", "metadata")
-    await s.admin("owner", "set", revision=1, name="ISSUES_KEY", value=key)
+    await s.admin(
+        "owner",
+        "grants",
+        revision=1,
+        id=cid,
+        grants=["get_title"],
+        variables={"ISSUES_KEY": key},
+    )
     assert key not in str(s.metadata()) and token not in str(s.metadata())
     listing = await s.agent(uid, "list", token)
     assert (
@@ -125,7 +132,14 @@ async def test_policy(service, monkeypatch, caplog):
 async def test_access_removed_during_call(service, monkeypatch, op):
     s = service
     token, cid = await provision(s)
-    await s.admin("owner", "set", revision=1, name="ISSUES_KEY", value=key)
+    await s.admin(
+        "owner",
+        "grants",
+        revision=1,
+        id=cid,
+        grants=["get_title"],
+        variables={"ISSUES_KEY": key},
+    )
     started = asyncio.Event()
     done = asyncio.Event()
 
@@ -187,8 +201,15 @@ async def test_delete_client(service, revoked):
 
 
 async def test_reject_mutated_output(service, monkeypatch):
-    token, _ = await provision(service)
-    await service.admin("owner", "set", revision=1, name="ISSUES_KEY", value=key)
+    token, cid = await provision(service)
+    await service.admin(
+        "owner",
+        "grants",
+        revision=1,
+        id=cid,
+        grants=["get_title"],
+        variables={"ISSUES_KEY": key},
+    )
     original = service.registry["get_title"]
 
     async def bad_result(ctx, issue):
@@ -204,11 +225,18 @@ async def test_reject_mutated_output(service, monkeypatch):
 
 
 async def test_independent_grants_across_registry_changes(service):
-    first, _ = await provision(service)
+    first, cid = await provision(service)
     second = await service.admin(
         "owner", "create", revision=1, label="second", uid=uid, grants=[]
     )
-    await service.admin("owner", "set", revision=2, name="ISSUES_KEY", value=key)
+    await service.admin(
+        "owner",
+        "grants",
+        revision=2,
+        id=cid,
+        grants=["get_title"],
+        variables={"ISSUES_KEY": key},
+    )
     original = service.registry
     service.disconnect("owner")
     for registry, expected in [
@@ -227,3 +255,137 @@ async def test_independent_grants_across_registry_changes(service):
         with pytest.raises(Error, match="unavailable"):
             await service.agent(uid, "call", second["token"], "get_title", {"issue": 1})
         service.disconnect("owner")
+
+
+async def test_client_template_isolation(service, monkeypatch):
+    s = service
+    grants = ["get_title"]
+    await s.admin("owner", "set", revision=0, name="ISSUES_KEY", value=key)
+    first = await s.admin(
+        "owner",
+        "create",
+        revision=1,
+        label="one",
+        uid=uid,
+        grants=grants,
+        copy_templates=["ISSUES_KEY"],
+    )
+    custom = "client-only-key"
+    second = await s.admin(
+        "owner",
+        "create",
+        revision=2,
+        label="two",
+        uid=uid,
+        grants=grants,
+        variables={"ISSUES_KEY": custom},
+    )
+    cid = second["token"].split(".")[1]
+    assert s.metadata()["clients"][cid]["variables"] == ["ISSUES_KEY"]
+    assert (
+        custom not in str(s.metadata())
+        and custom.encode() not in s.vault.path.read_bytes()
+    )
+    await s.admin("owner", "set", revision=3, name="ISSUES_KEY", value="new-template")
+    s.disconnect("owner")
+    await s.admin("owner", "unlock", password=password)
+    seen = []
+
+    async def upstream(self, path, *, bearer):
+        seen.append(bearer)
+        return {"title": "safe"}
+
+    monkeypatch.setattr(HTTP, "get_json", upstream)
+
+    async def call(client):
+        return await s.agent(uid, "call", client["token"], "get_title", {"issue": 1})
+
+    await call(first)
+    await call(second)
+    assert seen == [key, custom]
+    with pytest.raises(Error, match="invalid_input"):
+        await s.admin(
+            "owner",
+            "grants",
+            revision=4,
+            id=cid,
+            grants=grants,
+            variables={"UNUSED": "bad"},
+        )
+    await s.admin(
+        "owner",
+        "grants",
+        revision=4,
+        id=cid,
+        grants=grants,
+        variables={"ISSUES_KEY": None},
+    )
+    await s.admin("owner", "grants", revision=5, id=cid, grants=grants)
+    assert not (await s.agent(uid, "list", second["token"]))["tools"]
+    await s.admin(
+        "owner",
+        "grants",
+        revision=6,
+        id=cid,
+        grants=grants,
+        copy_templates=["ISSUES_KEY"],
+    )
+    await s.admin("owner", "delete", revision=7, name="ISSUES_KEY")
+    await call(first)
+    await call(second)
+    assert seen[-2:] == [key, "new-template"]
+    await s.admin("owner", "grants", revision=8, id=cid, grants=[])
+    assert not s.metadata()["clients"][cid]["variables"]
+
+
+async def test_legacy_client_migration(service):
+    from nacl.secret import Aead
+
+    token, cid = await provision(service)
+    vault = service.vault
+    vault.state.clients[cid].grants = ["get_title"]
+    vault.state.variables.update(ISSUES_KEY=key, OTHER="unrelated")
+    legacy = vault.state.model_dump_json(exclude={"clients": {cid: {"variables"}}})
+    vault.path.write_bytes(
+        vault.header + Aead(vault.key).encrypt(legacy.encode(), vault.header)
+    )
+    service.disconnect("owner")
+    await service.admin("owner", "unlock", password=password)
+    await service.admin("owner", "delete", revision=1, name="ISSUES_KEY")
+    service.disconnect("owner")
+    await service.admin("owner", "unlock", password=password)
+    assert vault.state.clients[cid].variables == {"ISSUES_KEY": key}
+    assert (await service.agent(uid, "list", token))["tools"]
+
+
+async def test_create_requires_every_variable(service):
+    original = service.registry["get_title"]
+    service.registry = {
+        "get_title": replace(original, requires=("ISSUES_KEY", "SECOND"))
+    }
+    await service.admin("owner", "set", revision=0, name="ISSUES_KEY", value=key)
+
+    async def create(**choices):
+        return await service.admin(
+            "owner",
+            "create",
+            revision=1,
+            label="test",
+            uid=uid,
+            grants=["get_title"],
+            **choices,
+        )
+
+    for choices in [
+        {},
+        {"variables": {"SECOND": "custom"}},
+        {"copy_templates": ["ISSUES_KEY"], "variables": {"SECOND": None}},
+        {"copy_templates": ["ISSUES_KEY", "SECOND"]},
+    ]:
+        with pytest.raises(Error, match="invalid_input"):
+            await create(**choices)
+        assert not service.vault.state.clients
+        assert service.vault.state.revision == 1
+    await create(copy_templates=["ISSUES_KEY"], variables={"SECOND": "custom"})
+    client = next(iter(service.vault.state.clients.values()))
+    assert client.variables == {"ISSUES_KEY": key, "SECOND": "custom"}

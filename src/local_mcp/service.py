@@ -47,9 +47,52 @@ class Service:
             tools={k: list(v.requires) for k, v in self.registry.items()},
             descriptions={k: v.description for k, v in self.registry.items()},
             clients={
-                k: v.model_dump(exclude={"digest"}) for k, v in state.clients.items()
+                k: dict(
+                    v.model_dump(exclude={"digest", "variables"}),
+                    variables=sorted(v.variables),
+                )
+                for k, v in state.clients.items()
             },
         )
+
+    def required(self, grants):
+        return {
+            name
+            for tool in grants
+            if tool in self.registry
+            for name in self.registry[tool].requires
+        }
+
+    def configure(self, state, client, grants, data, *, creating):
+        required = self.required(grants)
+        updates = data.get("variables", {})
+        copies = set(data.get("copy_templates", []))
+        selected = copies | updates.keys()
+        if (
+            (creating and (selected != required or None in updates.values()))
+            or not selected <= required
+            or not copies <= state.variables.keys()
+            or copies.intersection(updates)
+        ):
+            raise Error("invalid_input")
+
+        # Only permission edits default new names to templates. An intentionally
+        # cleared value must stay unset when editing unrelated permissions.
+        values = {k: v for k, v in client.variables.items() if k in required}
+        if not creating:
+            new = (
+                required - self.required(client.grants) - values.keys() - updates.keys()
+            )
+            copies.update(new & state.variables.keys())
+        for name in copies:
+            values[name] = state.variables[name]
+        for name, value in updates.items():
+            if value is None:
+                values.pop(name, None)
+            else:
+                values[name] = value
+        client.variables = values
+        client.grants = grants
 
     async def admin(self, session, op, **data):
         if op == "status":
@@ -62,6 +105,16 @@ class Service:
             self.owner = session
             try:
                 await self.vault.open(data["password"], op == "initialize")
+                # Legacy vaults omitted this field. The next atomic edit
+                # persists the copies before any template change can affect them.
+                state = self.vault.state
+                for client in state.clients.values():
+                    if "variables" not in client.model_fields_set:
+                        client.variables = {
+                            k: state.variables[k]
+                            for k in self.required(client.grants)
+                            if k in state.variables
+                        }
             except BaseException:
                 self.retry = time.monotonic() + 1
                 self.disconnect(session)
@@ -72,6 +125,20 @@ class Service:
         if op == "lock":
             self.disconnect(session)
             return {"status": "locked"}
+        if op == "preview_variable":
+            state = self.vault.state
+            if data["revision"] != state.revision:
+                raise Error("conflict")
+            name = data["name"]
+            current = None
+            if data.get("id") is not None:
+                client = state.clients.get(data["id"])
+                if client is None:
+                    raise Error("client_not_found")
+                if client.revoked:
+                    raise Error("revoked")
+                current = client.variables.get(name)
+            return dict(current=current, template=state.variables.get(name))
         if op == "metadata":
             cursor = data.get("cursor")
             if cursor is None:
@@ -112,18 +179,19 @@ class Service:
                     state.clients[cid] = Client(
                         label=data["label"],
                         uid=data["uid"],
-                        grants=grants,
+                        grants=[],
+                        variables={},
                         created=int(time.time()),
                         digest="0" * 64,
                     )
                 client = state.clients[cid]
                 if client.revoked:
                     raise Error("revoked")
+                if op in ("create", "grants"):
+                    self.configure(state, client, grants, data, creating=op == "create")
                 if op == "revoke":
                     client.revoked = True
-                elif op == "grants":
-                    client.grants = grants
-                else:
+                elif op in ("create", "rotate"):
                     token = f"lm1.{cid}.{secrets.token_urlsafe(32)}"
                     client.digest = digest(token)
                     return token
@@ -160,7 +228,7 @@ class Service:
         return cid, {
             k: v
             for k, v in self.registry.items()
-            if k in grants and all(n in state.variables for n in v.requires)
+            if k in grants and all(n in client.variables for n in v.requires)
         }
 
     async def agent(
@@ -183,10 +251,10 @@ class Service:
             params = definition.inputs.model_validate(arguments, strict=True)
         except Exception:
             raise Error("invalid_input") from None
-        snapshot = self.vault.state
+        variables = self.vault.state.clients[cid].variables
         ctx = ToolContext(
             HTTP(definition.origin),
-            {k: snapshot.variables[k] for k in definition.requires},
+            {k: variables[k] for k in definition.requires},
         )
         task = asyncio.current_task()
         self.calls.add(task)
@@ -203,12 +271,15 @@ class Service:
                     definition.output.model_validate(value, strict=True)
                     encoded = json.dumps(value, allow_nan=False)
                     if len(encoded) > 524288 or leaks(
-                        value, [token, *snapshot.variables.values()]
+                        value, [token, *variables.values()]
                     ):
                         raise ValueError()
             except Exception:
                 raise Error("execution_failed") from None
-            if name not in self.authorize(uid, token)[1]:
+            if name not in self.authorize(uid, token)[1] or any(
+                self.vault.state.clients[cid].variables.get(k) != variables[k]
+                for k in definition.requires
+            ):
                 raise Error("unavailable")
             return value
         finally:
