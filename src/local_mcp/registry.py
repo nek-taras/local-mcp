@@ -29,6 +29,7 @@ class Definition:
     origin: str | None
     inputs: type[BaseModel]
     output: type[BaseModel]
+    group: str | None
 
     @property
     def description(self):
@@ -103,7 +104,9 @@ def check_schema(model):
 
 
 def definition(fn):
-    requires, origin = fn.__tool__
+    requires, origin, group = fn.__tool__
+    if group is not None and not re.fullmatch(TOOL_NAME, group):
+        raise ValueError()
     if origin is not None and (
         not re.fullmatch(rf"https://{HOST_LABEL}(?:\.{HOST_LABEL})*", origin)
         or len(origin) > 261
@@ -136,7 +139,7 @@ def definition(fn):
         __config__=ConfigDict(strict=True, extra="forbid"),
         **fields,
     )
-    return Definition(fn, requires, origin, inputs, hints["return"])
+    return Definition(fn, requires, origin, inputs, hints["return"], group)
 
 
 def trusted(path):

@@ -37,7 +37,13 @@ from .design import (
     text,
 )
 from .ipc import Admin, dev_root
-from .permissions import ClientVariables, ToolPicker, ValuePreview
+from .permissions import (
+    ClientVariables,
+    ToolPicker,
+    ValuePreview,
+    group_title,
+    grouped_tools,
+)
 from .tray import Tray
 from .vault import Error
 
@@ -507,14 +513,22 @@ class Window(QMainWindow):
                     cid,
                 )
         else:
-            for name, needs in sorted(tools.items()):
+            for group, actions in grouped_tools(tools, self.state.get("groups", {})):
+                name = group_title(group) if group else actions[0]
+                needs = sorted({key for action in actions for key in tools[action]})
                 missing = sorted(set(needs) - set(variables))
                 detail = (
                     "Missing " + ", ".join(missing)
                     if missing
                     else ", ".join(needs) or "No variables required"
                 )
-                description = self.state.get("descriptions", {}).get(name)
+                descriptions = self.state.get("descriptions", {})
+                description = descriptions.get(name)
+                if group:
+                    description = "\n".join(
+                        f"{action}  ·  {descriptions.get(action, '')}"
+                        for action in actions
+                    )
                 if description:
                     detail = f"{description}\n{detail}"
                 yield name, detail, ("Missing" if missing else "Ready"), name
@@ -710,6 +724,7 @@ class Window(QMainWindow):
             self.state["tools"],
             record.get("grants", []),
             self.state.get("descriptions"),
+            self.state.get("groups"),
         )
         form.body.addSpacing(6)
         tabs = QTabWidget()
@@ -730,13 +745,20 @@ class Window(QMainWindow):
         changes = {}
         action = "Save permissions" if cid else "Create client"
 
+        def review_required():
+            return tabs.currentIndex() == 0 and (
+                bool(variables.names)
+                if not cid
+                else "FILESYSTEM_ROOT" in variables.names - variables.previous
+            )
+
         def save():
             if not cid and not label.text().strip():
                 tabs.setCurrentIndex(0)
                 label.setFocus()
                 form.error("Enter a client name.")
                 return
-            if not cid and variables.names and tabs.currentIndex() == 0:
+            if review_required():
                 tabs.setCurrentIndex(1)
                 return
             try:
@@ -754,7 +776,7 @@ class Window(QMainWindow):
 
         def update_action():
             form.note.hide()
-            review = not cid and variables.names and tabs.currentIndex() == 0
+            review = review_required()
             submit.setText("Review variables" if review else action)
 
         def progress(ready, total):

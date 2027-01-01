@@ -141,7 +141,7 @@ id -un
 
 Check that the output is `agentuser`. Install or launch your AI client in this account using its own home directory and the configuration above. Local MCP does not install the AI client. With the vault unlocked, ask the client to call `count_words` with `{"text":"hello world"}`. Expect `{"count":2}`. Run `exit` to return to the operator shell when finished.
 
-In **Clients**, use **Edit permissions** to change grants. Hover over a tool to read its docstring. Search by name or description, or enter several words to match all of them. Bulk selection and clearing apply only to the filtered list. **Selected only** lets you review grants before saving. Clear the search to review all selected tools. Newly added tools require an explicit grant.
+In **Clients**, use **Edit permissions** to change grants. Check a group to grant all its actions, or click its arrow or name to expand it and choose individual actions. A partially checked group has some actions selected. Search and **Selected only** expand matching groups and limit group checkboxes to the matching actions. Hover over a tool to read its docstring. Search by name or description, or enter several words to match all of them. Bulk selection and clearing apply only to the filtered list. **Selected only** lets you review grants before saving. Clear the search to review all selected tools. Newly added tools require an explicit grant.
 
 To remove an active or revoked client, open **Clients → ⋯ → Delete client** and confirm. This removes its record and permissions from the vault and invalidates its token. **Revoke token** keeps the client listed. Neither action can undo a request already sent upstream.
 
@@ -213,8 +213,9 @@ On upgrade, existing clients receive copies of the current global values require
 The six Linux tools in [filesystem.py](tools/filesystem.py) come with Local MCP. If you previously loaded them from a private checkout, remove the duplicate module there. Run `unset LOCAL_MCP_TOOLS_DIR` if that folder is now empty. Existing grants follow tool names.
 
 1. Choose an existing, dedicated data directory. Keep it separate from tool code, source repositories, credentials and the vault. Use a directory controlled by the development or service account. Other processes must not be able to move or modify entries during calls.
-2. Under **Variables**, set `FILESYSTEM_ROOT` to the absolute directory path. Select **Show** to check the path while typing. Shell variables and `~` do not expand.
-3. Under **Clients → Edit permissions**, grant only the operations each client needs. Under **Client variables**, copy the template or choose **Custom value** and enter a different absolute path for each client. Save and refresh the MCP client. Clients with the same path share the same files.
+2. In **Clients**, create a client or open **Edit permissions**. Under **Filesystem**, check only the actions it needs. For read-only access, select **list_directory** and **read_file**.
+3. Open **Review variables** or **Client variables**. For `FILESYSTEM_ROOT`, select **Custom folder** if prompted, then **Choose folder…** or type the absolute path. You can also copy an existing global template. Shell variables and `~` do not expand.
+4. Save and refresh the MCP client. All selected actions use that one folder. Adding another action keeps the folder. Removing the last action clears the client’s folder setting. Clients pointed at the same folder share files.
 
 For development, create a private directory and copy the printed path into the variable.
 
@@ -319,6 +320,7 @@ async def count_characters(ctx: ToolContext, text: str) -> Count:
 ```
 
 - Define one or more `@tool()` async functions per file. They can share models and undecorated helpers. Each function keeps its own name, description, required variables and client grants. Moving a function between files preserves grants as long as its name stays the same.
+- To group actions in the desktop app, give each the same group identifier, for example `@tool(group="issues", requires=("ISSUES_KEY",))`. Group identifiers follow tool naming rules. The client sets each shared variable once. Agents discover and call each granted action by its existing name.
 - Use unique module filenames and unique tool names across bundled and external folders. Each filename stem and function name must start with a lowercase letter and contain only lowercase letters, digits and underscores, up to 64 characters. The filename can differ from the tool names.
 - Put modules directly in the tools folder. The loader imports every top-level Python file and rejects symlinks, files without tools and imported decorated functions. Keep tests outside this folder.
 - Start with `ctx: ToolContext`. The server supplies it. Give each public argument a type and no default value. The docstring becomes the description the agent sees.

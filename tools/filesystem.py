@@ -133,7 +133,7 @@ def _list_directory(root, path):
             os.close(handle)
 
 
-@tool(requires=("FILESYSTEM_ROOT",))
+@tool(group="filesystem", requires=("FILESYSTEM_ROOT",))
 async def list_directory(ctx: ToolContext, path: str) -> DirectoryEntries:
     """List a relative directory. Use . for the root. Directories end in /."""
     return await asyncio.to_thread(_list_directory, ctx.secret("FILESYSTEM_ROOT"), path)
@@ -152,7 +152,7 @@ def _read_file(root, path):
             return FileContent(content=data.decode("utf-8"))
 
 
-@tool(requires=("FILESYSTEM_ROOT",))
+@tool(group="filesystem", requires=("FILESYSTEM_ROOT",))
 async def read_file(ctx: ToolContext, path: str) -> FileContent:
     """Read a relative UTF-8 text file up to 64 KiB."""
     return await asyncio.to_thread(_read_file, ctx.secret("FILESYSTEM_ROOT"), path)
@@ -164,7 +164,7 @@ def _create_directory(root, path):
     return Change(success=True)
 
 
-@tool(requires=("FILESYSTEM_ROOT",))
+@tool(group="filesystem", requires=("FILESYSTEM_ROOT",))
 async def create_directory(ctx: ToolContext, path: str) -> Change:
     """Create one relative directory inside an existing parent."""
     return await asyncio.to_thread(
@@ -172,7 +172,7 @@ async def create_directory(ctx: ToolContext, path: str) -> Change:
     )
 
 
-@tool(requires=("FILESYSTEM_ROOT",))
+@tool(group="filesystem", requires=("FILESYSTEM_ROOT",))
 async def create_file(ctx: ToolContext, path: str, content: str) -> Change:
     """Create a new relative UTF-8 file up to 64 KiB. Fails if it exists."""
     return await asyncio.to_thread(
@@ -180,7 +180,7 @@ async def create_file(ctx: ToolContext, path: str, content: str) -> Change:
     )
 
 
-@tool(requires=("FILESYSTEM_ROOT",))
+@tool(group="filesystem", requires=("FILESYSTEM_ROOT",))
 async def update_file(ctx: ToolContext, path: str, content: str) -> Change:
     """Replace all text in an existing relative file with up to 64 KiB of UTF-8."""
     return await asyncio.to_thread(
@@ -199,7 +199,7 @@ def _delete_path(root, path):
     return Change(success=True)
 
 
-@tool(requires=("FILESYSTEM_ROOT",))
+@tool(group="filesystem", requires=("FILESYSTEM_ROOT",))
 async def delete_path(ctx: ToolContext, path: str) -> Change:
     """Delete a relative file or empty directory. Never recursive."""
     return await asyncio.to_thread(_delete_path, ctx.secret("FILESYSTEM_ROOT"), path)

@@ -72,6 +72,7 @@ async def test_crud(workspace):
 @pytest.mark.asyncio
 async def test_grants(workspace):
     root, state, service, call = workspace
+    assert service.metadata()["groups"] == dict.fromkeys(FILESYSTEM_TOOLS, "filesystem")
     listing = await service.agent(UID, "list", TOKEN)
     assert {t["name"] for t in listing["tools"]} == FILESYSTEM_TOOLS
     state.clients["test"].grants = ["list_directory"]

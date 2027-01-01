@@ -96,6 +96,7 @@ class Metadata(Model):
     variables: list[Name]
     agents: list[Uid]
     tools: dict[ToolName, list[Name]]
+    groups: dict[ToolName, ToolName] = Field(default_factory=dict)
     descriptions: dict[ToolName, str] = Field(default_factory=dict)
     clients: dict[ClientId, ClientInfo]
 

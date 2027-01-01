@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -110,7 +111,15 @@ class ValueInput(QWidget):
         row.addWidget(self.edit, 1)
         self.toggle = button("Show", self.toggle_visibility, "mode")
         row.addWidget(self.toggle)
+        if name == "FILESYSTEM_ROOT":
+            self.edit.setPlaceholderText("Absolute folder path")
+            row.addWidget(button("Choose folder…", self.choose_folder, "mode"))
         self.mask()
+
+    def choose_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "Choose filesystem folder")
+        if path:
+            self.edit.setText(path)
 
     def mask(self):
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
@@ -216,9 +225,9 @@ QTabBar::tab:selected {color:#583bce;border-color:#6146df;}
 QTabBar::tab:hover {background:#f6f5ff;}
 QLineEdit#preview {background:#f6f7fc;border:0;padding:8px;font-family:"DejaVu Sans Mono";font-size:13px;}
 QPushButton#mode:checked {font-weight:700;}
-QListView {background:white;border:0;outline:0;}
-QListView::item {height:35px;padding-left:8px;border-radius:6px;}
-QListView::item:hover,QListView::item:focus {background:#f0edff;}
+QListView,QTreeView {background:white;border:0;outline:0;}
+QListView::item,QTreeView::item {height:35px;padding-left:8px;border-radius:6px;}
+QListView::item:hover,QListView::item:focus,QTreeView::item:hover,QTreeView::item:focus {background:#f0edff;}
 QCheckBox {spacing:10px;padding:5px;}
 QScrollArea {border:0;}
 QScrollBar:vertical {width:8px;background:transparent;}
