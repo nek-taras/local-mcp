@@ -45,6 +45,7 @@ class Service:
             variables=sorted(state.variables),
             agents=sorted(self.agents),
             tools={k: list(v.requires) for k, v in self.registry.items()},
+            groups={k: v.group for k, v in self.registry.items() if v.group},
             descriptions={k: v.description for k, v in self.registry.items()},
             clients={
                 k: dict(

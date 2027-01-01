@@ -229,8 +229,13 @@ def test_status_and_unlock_worker(monkeypatch):
         window.close()
 
 
-def click_tool(picker, row):
-    rect = picker.list.visualRect(picker.model.index(row))
+def click_tool(picker, row, parent=None):
+    index = (
+        picker.model.index(row, 0, parent)
+        if parent is not None
+        else picker.model.index(row)
+    )
+    rect = picker.list.visualRect(index)
     QTest.mouseClick(
         picker.list.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
     )
@@ -647,3 +652,123 @@ def test_long_variable_fits_narrow_dialog(desktop):
     assert panel.widget().width() <= panel.viewport().width()
     assert card.input.isVisible()
     panel.close()
+
+
+@pytest.mark.parametrize("editing", [False, True])
+def test_filesystem_group(desktop, monkeypatch, tmp_path, editing):
+    from PySide6.QtWidgets import QFileDialog
+
+    app, window = desktop
+    dashboard(window)
+    actions = ["delete_path", "list_directory", "read_file"]
+    window.state["groups"] = dict.fromkeys(actions, "filesystem")
+    window.state["tools"].update(dict.fromkeys(actions, ["FILESYSTEM_ROOT"]))
+    window.state["clients"]["client"] = {"label": "agent", "grants": []}
+    calls = []
+    window.send = lambda op, **values: calls.append((op, values))
+    monkeypatch.setattr(
+        QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path)
+    )
+
+    def fill():
+        form = app.activeModalWidget()
+        try:
+            if not editing:
+                form.findChild(QLineEdit).setText("agent")
+            picker = form.findChild(ToolPicker)
+            picker.search.setText("Filesystem")
+            assert picker.model.rowCount() == 1
+            group = picker.model.index(0)
+            assert group.data().startswith("Filesystem")
+            assert picker.list.isExpanded(group)
+            assert picker.model.rowCount(group) == 3
+            click_tool(picker, 1, group)
+            click_tool(picker, 2, group)
+            click(form, "Review variables")
+            variables = form.findChild(ClientVariables)
+            assert variables.isVisible()
+            assert list(variables.rows) == ["FILESYSTEM_ROOT"]
+            row = variables.rows["FILESYSTEM_ROOT"]
+            row.input.edit.setText("/")
+            with pytest.raises(ValueError):
+                variables.changes()
+            click(row, "Choose folder…")
+            click(form, "Save permissions" if editing else "Create client")
+        finally:
+            if form.isVisible():
+                form.reject()
+
+    QTimer.singleShot(0, fill)
+    window.client_form("client" if editing else None)
+    assert len(calls) == 1
+    assert calls[0][1]["grants"] == ["list_directory", "read_file"]
+    assert calls[0][1]["variables"] == {"FILESYSTEM_ROOT": str(tmp_path)}
+
+
+def test_permission_tree(desktop):
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+    app, _ = desktop
+    actions = ["delete_path", "read_file"]
+    picker = ToolPicker(
+        [*actions, "other"], ["other"], groups=dict.fromkeys(actions, "filesystem")
+    )
+    picker.resize(600, 400)
+    picker.show()
+    app.processEvents()
+    tree = picker.list
+    model = picker.model
+    group = model.index(0)
+    role = Qt.ItemDataRole.CheckStateRole
+    check = Qt.CheckState
+
+    def checkbox():
+        index = model.index(0)
+        style = QStyleOptionViewItem()
+        style.initFrom(tree)
+        style.rect = tree.visualRect(index)
+        tree.itemDelegate().initStyleOption(style, index)
+        rect = tree.style().subElementRect(
+            QStyle.SubElement.SE_ItemViewItemCheckIndicator, style, tree
+        )
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+
+    assert not tree.isExpanded(group)
+    assert group.data(role) == check.Unchecked
+    checkbox()
+    assert group.data(role) == check.Checked
+    assert picker.grants() == sorted(actions + ["other"])
+    assert not tree.isExpanded(group)
+    rect = tree.visualRect(group)
+    arrow = rect.center()
+    arrow.setX(rect.left() - tree.indentation() // 2)
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=arrow)
+    assert tree.isExpanded(group)
+    click_tool(picker, 0, group)
+    assert group.data(role) == check.PartiallyChecked
+    assert picker.grants() == ["other", "read_file"]
+    click_tool(picker, 0)
+    assert not tree.isExpanded(group)
+    checkbox()
+    assert group.data(role) == check.Checked
+    checkbox()
+    assert picker.grants() == ["other"]
+    picker.search.setText("read")
+    assert tree.isExpanded(model.index(0))
+    checkbox()
+    assert picker.grants() == ["other", "read_file"]
+    picker.search.clear()
+    group = model.index(0)
+    assert not tree.isExpanded(group)
+    assert group.data(role) == check.PartiallyChecked
+    tree.setCurrentIndex(group)
+    QTest.keyClick(tree, Qt.Key.Key_Right)
+    assert tree.isExpanded(group)
+    QTest.keyClick(tree, Qt.Key.Key_Space)
+    assert group.data(role) == check.Checked
+    picker.only.click()
+    checkbox()
+    assert picker.grants() == ["other"]
+    picker.only.click()
+    assert tree.isExpanded(model.index(0))
+    picker.close()

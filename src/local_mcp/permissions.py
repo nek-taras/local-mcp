@@ -1,17 +1,20 @@
 """Searchable client grants. Filtering never changes the underlying selection."""
 
+from dataclasses import dataclass
 from html import escape
 
-from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QAbstractItemModel, QEvent, QModelIndex, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QLineEdit,
-    QListView,
     QScrollArea,
     QStackedWidget,
+    QStyle,
     QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTreeView,
     QVBoxLayout,
     QWidget,
 )
@@ -23,21 +26,86 @@ Role = Qt.ItemDataRole
 Check = Qt.CheckState
 
 
-class GrantModel(QAbstractListModel):
-    def __init__(self, names, granted, parent, descriptions):
+def grouped_tools(names, groups):
+    """Keep standalone tools separate even when a group has the same name."""
+    sections = {}
+    for name in sorted(names):
+        group = groups.get(name)
+        sections.setdefault((group or name, bool(group)), []).append(name)
+    for (label, grouped), actions in sorted(sections.items()):
+        yield label if grouped else None, actions
+
+
+def group_title(group):
+    return group.replace("_", " ").capitalize()
+
+
+@dataclass(frozen=True)
+class GroupHeader:
+    group: str
+    actions: list[str]
+
+
+class GrantModel(QAbstractItemModel):
+    grantsChanged = Signal(QModelIndex)
+
+    def __init__(self, names, granted, parent, descriptions, groups):
         super().__init__(parent)
         self.names = sorted(names)
         self.descriptions = descriptions or {}
         self.selected = set(granted).intersection(self.names)
-        self.visible = self.names
+        self.groups = groups or {}
+        self.rows = []
+
+    def columnCount(self, parent=QModelIndex()):
+        return 1
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.visible)
+        if not parent.isValid():
+            return len(self.rows)
+        if parent.internalId():
+            return 0
+        item = self.rows[parent.row()]
+        return len(item.actions) if isinstance(item, GroupHeader) else 0
+
+    def index(self, row, column=0, parent=QModelIndex()):
+        if not self.hasIndex(row, column, parent):
+            return QModelIndex()
+        # Zero identifies top-level rows. Children store their parent's row + 1.
+        return self.createIndex(row, column, parent.row() + 1)
+
+    def parent(self, index):
+        if not index.internalId():
+            return QModelIndex()
+        return self.createIndex(index.internalId() - 1, 0, 0)
+
+    def item(self, index):
+        if index.internalId():
+            return self.rows[index.internalId() - 1].actions[index.row()]
+        return self.rows[index.row()]
 
     def data(self, index, role=Role.DisplayRole):
         if not index.isValid():
             return None
-        name = self.visible[index.row()]
+        name = self.item(index)
+        if isinstance(name, GroupHeader):
+            if role == Role.FontRole:
+                font = QFont()
+                font.setBold(True)
+                return font
+            if role == Role.ToolTipRole:
+                return "Check to select all matching actions. Expand to choose individually."
+            if role in (Role.DisplayRole, Role.CheckStateRole):
+                count = len(self.selected.intersection(name.actions))
+                total = len(name.actions)
+                if role == Role.DisplayRole:
+                    hint = "  ·  One folder" if name.group == "filesystem" else ""
+                    scope = " matching" if self.filtered else ""
+                    return f"{group_title(name.group)}  ·  {count}/{total}{scope}{hint}"
+                if count == total:
+                    return Check.Checked
+                return Check.PartiallyChecked if count else Check.Unchecked
+            return None
         if role == Role.ToolTipRole and name in self.descriptions:
             return (
                 "<qt>" + escape(self.descriptions[name]).replace("\n", "<br>") + "</qt>"
@@ -49,31 +117,51 @@ class GrantModel(QAbstractListModel):
         return None
 
     def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
         return super().flags(index) | Qt.ItemFlag.ItemIsUserCheckable
 
     def setData(self, index, value, role=Role.EditRole):
         if role != Role.CheckStateRole or not index.isValid():
             return False
-        name = self.visible[index.row()]
+        item = self.item(index)
+        group = isinstance(item, GroupHeader)
+        actions = item.actions if group else [item]
         if Check(value) == Check.Checked:
-            self.selected.add(name)
+            self.selected.update(actions)
         else:
-            self.selected.discard(name)
-        self.dataChanged.emit(index, index, [Role.CheckStateRole])
+            self.selected.difference_update(actions)
+        self.dataChanged.emit(index, index)
+        if group:
+            self.dataChanged.emit(
+                self.index(0, 0, index), self.index(len(actions) - 1, 0, index)
+            )
+        elif index.parent().isValid():
+            self.dataChanged.emit(index.parent(), index.parent())
+        self.grantsChanged.emit(index)
         return True
 
     def filter(self, query, selected_only):
         words = query.casefold().split()
         self.beginResetModel()
+        self.filtered = bool(words or selected_only)
         self.visible = [
             name
             for name in self.names
             if (not selected_only or name in self.selected)
             and all(
-                word in name or word in self.descriptions.get(name, "").casefold()
+                word in name
+                or word in self.groups.get(name, "")
+                or word in self.descriptions.get(name, "").casefold()
                 for word in words
             )
         ]
+        self.rows = []
+        for group, actions in grouped_tools(self.visible, self.groups):
+            if group:
+                self.rows.append(GroupHeader(group, actions))
+            else:
+                self.rows.extend(actions)
         self.endResetModel()
 
 
@@ -85,6 +173,18 @@ class RowToggle(QStyledItemDelegate):
             event.type() == QEvent.Type.MouseButtonRelease
             and event.button() == Qt.MouseButton.LeftButton
         ):
+            if model.hasChildren(index):
+                style = QStyleOptionViewItem(option)
+                self.initStyleOption(style, index)
+                rect = option.widget.style().subElementRect(
+                    QStyle.SubElement.SE_ItemViewItemCheckIndicator,
+                    style,
+                    option.widget,
+                )
+                if not rect.contains(event.position().toPoint()):
+                    tree = self.parent()
+                    tree.setExpanded(index, not tree.isExpanded(index))
+                    return True
             checked = index.data(Role.CheckStateRole) == Check.Checked
             return model.setData(
                 index,
@@ -97,9 +197,9 @@ class RowToggle(QStyledItemDelegate):
 class ToolPicker(QWidget):
     selectionChanged = Signal()
 
-    def __init__(self, tools, granted, descriptions=None):
+    def __init__(self, tools, granted, descriptions=None, groups=None):
         super().__init__()
-        self.model = GrantModel(tools, granted, self, descriptions)
+        self.model = GrantModel(tools, granted, self, descriptions, groups)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(7)
@@ -131,10 +231,15 @@ class ToolPicker(QWidget):
         self.stack = QStackedWidget()
         self.stack.setObjectName("panel")
         self.stack.setContentsMargins(4, 4, 4, 4)
-        self.list = QListView()
+        self.list = QTreeView()
         self.list.setAccessibleName("Tool permissions")
-        self.list.setUniformItemSizes(True)
-        self.list.setSelectionMode(QListView.SelectionMode.NoSelection)
+        self.list.setUniformRowHeights(True)
+        self.list.setHeaderHidden(True)
+        self.list.setExpandsOnDoubleClick(False)
+        self.expanded = set()
+        self.list.expanded.connect(lambda index: self.remember(index, True))
+        self.list.collapsed.connect(lambda index: self.remember(index, False))
+        self.list.setSelectionMode(QTreeView.SelectionMode.NoSelection)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setModel(self.model)
         self.list.setItemDelegate(RowToggle(self.list))
@@ -147,7 +252,7 @@ class ToolPicker(QWidget):
         layout.addWidget(self.stack, 1)
         self.search.textChanged.connect(self.refresh)
         self.only.toggled.connect(self.refresh)
-        self.model.dataChanged.connect(self.changed)
+        self.model.grantsChanged.connect(self.changed)
         self.refresh()
 
     def eventFilter(self, watched, event):
@@ -158,7 +263,12 @@ class ToolPicker(QWidget):
         ):
             if self.model.visible:
                 self.list.setFocus()
-                self.list.setCurrentIndex(self.model.index(0))
+                first = self.model.index(0)
+                self.list.setCurrentIndex(
+                    self.list.indexBelow(first)
+                    if self.list.isExpanded(first)
+                    else first
+                )
             return True
         return super().eventFilter(watched, event)
 
@@ -176,7 +286,7 @@ class ToolPicker(QWidget):
     def changed(self, index):
         self.selectionChanged.emit()
         if self.only.isChecked():
-            row = index.row()
+            row = index.parent().row() if index.parent().isValid() else index.row()
             self.refresh()
             self.list.setCurrentIndex(
                 self.model.index(min(row, self.model.rowCount() - 1))
@@ -184,9 +294,23 @@ class ToolPicker(QWidget):
         else:
             self.summary()
 
+    def remember(self, index, expanded):
+        if self.model.filtered:
+            return
+        group = self.model.item(index).group
+        if expanded:
+            self.expanded.add(group)
+        else:
+            self.expanded.discard(group)
+
     def refresh(self):
         query = self.search.text().strip()
         self.model.filter(query, self.only.isChecked())
+        for row, item in enumerate(self.model.rows):
+            if isinstance(item, GroupHeader) and (
+                self.model.filtered or item.group in self.expanded
+            ):
+                self.list.expand(self.model.index(row))
         if not self.model.names:
             message = "No tools available"
         elif not query:
@@ -349,6 +473,8 @@ class VariableRow(QWidget):
         row.addWidget(self.status)
         layout.addWidget(controls)
         self.input = ValueInput(name, "Enter a value for this client")
+        if name == "FILESYSTEM_ROOT":
+            self.options["custom"].setText("Custom folder")
         layout.addWidget(self.input)
         if creating and not template:
             controls.hide()
@@ -357,9 +483,12 @@ class VariableRow(QWidget):
             default = "unset"
             if saved:
                 default = "keep"
+            elif name == "FILESYSTEM_ROOT" and not previous:
+                default = None if template else "custom"
             elif template and not previous:
                 default = "copy"
-            self.options[default].setChecked(True)
+            if default:
+                self.options[default].setChecked(True)
         self.input.setVisible(self.mode == "custom")
         self.was_empty = True
         self.input.edit.textChanged.connect(self.input_changed)
@@ -445,6 +574,8 @@ class ClientVariables(QScrollArea):
                 label = "Used by " + ", ".join(map(wrap_identifier, tools[:3]))
                 if len(tools) > 3:
                     label += f" +{len(tools) - 3} more"
+                if name == "FILESYSTEM_ROOT":
+                    label = "One folder for " + ", ".join(tools)
                 if name not in self.templates:
                     label += "  ·  No global template"
                 card.usage.setText(label)
@@ -476,7 +607,19 @@ class ClientVariables(QScrollArea):
                 target.setFocus()
                 raise ValueError(f"Choose or enter a value for {name}.")
             if card.mode == "custom":
-                updates[name] = card.input.edit.text()
+                value = card.input.edit.text()
+                if name == "FILESYSTEM_ROOT" and (
+                    not value.startswith("/")
+                    or not value.strip("/")
+                    or any(
+                        part in ("", ".", "..")
+                        for part in value.rstrip("/").split("/")[1:]
+                    )
+                ):
+                    self.ensureWidgetVisible(card)
+                    card.input.edit.setFocus()
+                    raise ValueError("Choose an absolute folder path below /.")
+                updates[name] = value
             elif card.mode == "copy":
                 copies.append(name)
             elif card.mode == "unset" and (

@@ -20,6 +20,7 @@ USER = os.getuid()
 def definition(schema, name):
     return SimpleNamespace(
         description=schema["description"],
+        group=None,
         requires=(),
         schema=lambda: schema | {"name": name},
     )
@@ -128,6 +129,7 @@ async def test_large_metadata(tmp_path, monkeypatch):
         service.registry = dict.fromkeys(names, tool)
         service.registry["large_dependencies"] = SimpleNamespace(
             description="Large dependencies",
+            group=None,
             requires=tuple(f"KEY_{i:076d}" for i in range(13000)),
         )
         admin = ipc.Admin(dev=True)
